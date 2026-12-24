@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+sqlalchemy>=2
+psycopg[binary]
+alembic
+pydantic-settings
+email-validator
+bcrypt
+PyJWT
+pytest
+pytest-cov
+httpx
+python-multipart
