@@ -64,10 +64,13 @@ function VendorDetailPanel({ vendorId, me, onBack, onChanged }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reason, setReason] = useState('')
+  const [ratingDraft, setRatingDraft] = useState('')
 
   const load = useCallback(async () => {
     try {
-      setDetail(await api(`/vendors/${vendorId}`))
+      const data = await api(`/vendors/${vendorId}`)
+      setDetail(data)
+      setRatingDraft(String(data.vendor.rating ?? '3.00'))
       setError('')
     } catch (e) {
       setError(e.message)
@@ -160,9 +163,30 @@ function VendorDetailPanel({ vendorId, me, onBack, onChanged }) {
     )
   }
 
+  async function saveRating() {
+    setError('')
+    setNotice('')
+    const val = Number(ratingDraft)
+    if (!Number.isFinite(val) || val < 1 || val > 5) {
+      setError('Vendor rating must be between 1.00 and 5.00')
+      return
+    }
+    try {
+      await api(`/vendors/${vendorId}/rating`, {
+        method: 'PATCH',
+        body: { rating: val.toFixed(2) },
+      })
+      setNotice(`Vendor rating updated to ${val.toFixed(2)} / 5.00`)
+      await load()
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
   const { vendor, contacts, bank_details: banks, documents, history } = detail
   const pendingBank = banks.find((b) => b.status === 'pending')
   const isProc = me.role === 'procurement'
+  const canRate = me.role === 'procurement' || me.role === 'admin'
 
   return (
     <div className="enter">
@@ -203,6 +227,27 @@ function VendorDetailPanel({ vendorId, me, onBack, onChanged }) {
               </dd>
               <dt>Tax country</dt><dd>{vendor.tax_country || '—'}</dd>
               <dt>Registered tax name</dt><dd>{vendor.tax_registered_name || '—'}</dd>
+              <dt>Vendor rating</dt>
+              <dd>
+                {canRate ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                    <input
+                      type="number"
+                      min="1"
+                      max="5"
+                      step="0.1"
+                      aria-label="Vendor rating"
+                      value={ratingDraft}
+                      onChange={(e) => setRatingDraft(e.target.value)}
+                      style={{ width: '90px' }}
+                    />
+                    <span className="muted" style={{ fontSize: '12px' }}>/ 5.00</span>
+                    <button type="button" className="btn btn-sm" onClick={saveRating}>Save</button>
+                  </span>
+                ) : (
+                  <span className="mono">{vendor.rating ?? '3.00'} / 5.00</span>
+                )}
+              </dd>
               <dt>Submitted</dt><dd className="num">{fmtTime(vendor.submitted_at)}</dd>
               <dt>Last reviewed</dt><dd className="num">{fmtTime(vendor.reviewed_at)}</dd>
             </dl>
@@ -947,9 +992,11 @@ export function AuditView() {
             <option value="vendor.bank_change_approved">vendor.bank_change_approved</option>
             <option value="vendor.bank_change_rejected">vendor.bank_change_rejected</option>
             <option value="vendor.document_uploaded">vendor.document_uploaded</option>
+            <option value="vendor.rating_updated">vendor.rating_updated</option>
             <option value="rfq.created">rfq.created</option>
             <option value="rfq.updated">rfq.updated</option>
             <option value="rfq.published">rfq.published</option>
+            <option value="rfq.awarded">rfq.awarded</option>
             <option value="rfq.cancelled">rfq.cancelled</option>
             <option value="quotation.submitted">quotation.submitted</option>
             <option value="user.locked">user.locked</option>

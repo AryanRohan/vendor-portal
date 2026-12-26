@@ -18,9 +18,12 @@ from app.models import (
     Vendor,
 )
 from app.repositories import rfqs as repo
+from app.repositories import settings as settings_repo
 from app.services import audit
 
 _TWO_DP = Decimal("0.01")
+_HUNDRED = Decimal("100")
+_FIVE = Decimal("5.00")
 
 
 def _normalize_utc(dt: datetime) -> datetime:
@@ -73,6 +76,11 @@ def _rfq_to_dict(
         "created_by": rfq.created_by,
         "published_at": rfq.published_at,
         "cancelled_at": rfq.cancelled_at,
+        "awarded_quotation_id": None if is_vendor else rfq.awarded_quotation_id,
+        "awarded_by": None if is_vendor else rfq.awarded_by,
+        "awarded_at": rfq.awarded_at,
+        "award_reason": None if is_vendor else rfq.award_reason,
+        "score_snapshot": None if is_vendor else rfq.score_snapshot,
         "created_at": rfq.created_at,
         "updated_at": rfq.updated_at,
         "item_count": item_count,
@@ -391,3 +399,232 @@ def list_unsealed_quotation_revisions(db: Session, user: User, rfq_id: UUID, quo
     if quotation is None:
         raise AppError(404, "not_found", "Quotation not found")
     return repo.list_revisions_with_items(db, quotation)
+
+
+def _q2(value: Decimal) -> Decimal:
+    return value.quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _get_scoring_weights(db: Session) -> dict[str, int]:
+    w_price = settings_repo.get_value(db, "rfq_weight_price", 60)
+    w_delivery = settings_repo.get_value(db, "rfq_weight_delivery", 25)
+    w_rating = settings_repo.get_value(db, "rfq_weight_rating", 15)
+    vals = {"price": w_price, "delivery": w_delivery, "rating": w_rating}
+    if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 or v > 100 for v in vals.values()):
+        raise AppError(422, "invalid_scoring_weights", "Scoring weights must be integers between 0 and 100")
+    total = sum(vals.values())
+    if total != 100:
+        raise AppError(
+            422,
+            "invalid_scoring_weights",
+            f"Scoring weights must sum to 100 (currently {total})",
+            {k: str(v) for k, v in vals.items()},
+        )
+    return vals
+
+
+def _build_comparison(db: Session, rfq: RFQ) -> dict:
+    weights = _get_scoring_weights(db)
+    quotations = repo.list_quotations_for_rfq(db, rfq.id)
+    rfq_items = repo.list_items(db, rfq.id)
+    loaded = [repo.get_revision_with_items(db, q) for q in quotations]
+
+    entries: list[dict] = []
+    if loaded:
+        vendor_ids = [q["vendor_id"] for q in loaded]
+        vendors_by_id = {
+            v.id: v for v in db.scalars(select(Vendor).where(Vendor.id.in_(vendor_ids))).all()
+        }
+        min_price = min(q["total_amount"] for q in loaded)
+        min_days = min(q["delivery_days"] for q in loaded)
+
+        for q in loaded:
+            vendor_rating = vendors_by_id[q["vendor_id"]].rating
+            if min_price == 0:
+                price_score = _HUNDRED if q["total_amount"] == 0 else Decimal("0.00")
+            else:
+                price_score = _q2((min_price / q["total_amount"]) * _HUNDRED)
+            delivery_score = _q2((Decimal(min_days) / Decimal(q["delivery_days"])) * _HUNDRED)
+            rating_score = _q2((vendor_rating / _FIVE) * _HUNDRED)
+            total_score = _q2(
+                (
+                    price_score * Decimal(weights["price"])
+                    + delivery_score * Decimal(weights["delivery"])
+                    + rating_score * Decimal(weights["rating"])
+                )
+                / _HUNDRED
+            )
+            entries.append(
+                {
+                    "quotation_id": q["id"],
+                    "vendor_id": q["vendor_id"],
+                    "vendor_code": q["vendor_code"],
+                    "vendor_name": q["vendor_name"],
+                    "revision_no": q["revision_no"],
+                    "total_amount": q["total_amount"],
+                    "delivery_days": q["delivery_days"],
+                    "vendor_rating": vendor_rating,
+                    "submitted_at": q["submitted_at"],
+                    "price_score": price_score,
+                    "delivery_score": delivery_score,
+                    "rating_score": rating_score,
+                    "total_score": total_score,
+                    "rank": 1,
+                    "is_top_score": False,
+                    "is_awarded": rfq.awarded_quotation_id == q["id"],
+                }
+            )
+
+        entries.sort(
+            key=lambda e: (-e["total_score"], e["total_amount"], e["delivery_days"], e["vendor_name"])
+        )
+        top_score = entries[0]["total_score"]
+        current_rank = 1
+        for idx, entry in enumerate(entries):
+            if idx > 0 and entry["total_score"] < entries[idx - 1]["total_score"]:
+                current_rank = idx + 1
+            entry["rank"] = current_rank
+            entry["is_top_score"] = entry["total_score"] == top_score
+
+    # Side-by-side line-item comparison aligned to sorted entry order
+    item_lookup = {
+        q["id"]: {it["rfq_item_id"]: it for it in q["items"]} for q in loaded
+    }
+    matrix: list[dict] = []
+    for rfq_item in rfq_items:
+        bids = []
+        for entry in entries:
+            it = item_lookup[entry["quotation_id"]].get(rfq_item.id)
+            if it is not None:
+                bids.append(
+                    {
+                        "quotation_id": entry["quotation_id"],
+                        "vendor_id": entry["vendor_id"],
+                        "unit_price": it["unit_price"],
+                        "line_total": it["line_total"],
+                        "is_lowest": False,
+                    }
+                )
+        if bids:
+            min_unit = min(b["unit_price"] for b in bids)
+            for b in bids:
+                b["is_lowest"] = b["unit_price"] == min_unit
+        matrix.append(
+            {
+                "rfq_item_id": rfq_item.id,
+                "line_order": rfq_item.line_order,
+                "description": rfq_item.description,
+                "quantity": rfq_item.quantity,
+                "unit": rfq_item.unit,
+                "bids": bids,
+            }
+        )
+
+    return {
+        "rfq_id": rfq.id,
+        "rfq_status": rfq.status,
+        "weights": weights,
+        "quotations": entries,
+        "items": matrix,
+        "awarded_quotation_id": rfq.awarded_quotation_id,
+        "award_reason": rfq.award_reason,
+        "awarded_at": rfq.awarded_at,
+    }
+
+
+def get_rfq_comparison(db: Session, user: User, rfq_id: UUID) -> dict:
+    rfq = repo.get_rfq(db, user, rfq_id)
+    if _is_sealed(rfq):
+        raise AppError(
+            409,
+            "bids_sealed",
+            "Comparison is available only after the RFQ deadline passes",
+            {"deadline": _normalize_utc(rfq.deadline).isoformat()},
+        )
+    return _build_comparison(db, rfq)
+
+
+def award_rfq(db: Session, user: User, rfq_id: UUID, quotation_id: UUID, reason: str | None) -> dict:
+    rfq = repo.get_rfq(db, user, rfq_id, lock=True)
+    if rfq.status != "open":
+        raise AppError(409, "invalid_transition", f"Cannot award an RFQ in '{rfq.status}' status")
+    if _is_sealed(rfq):
+        raise AppError(
+            409,
+            "bids_sealed",
+            "An RFQ can only be awarded after the deadline passes",
+            {"deadline": _normalize_utc(rfq.deadline).isoformat()},
+        )
+
+    comparison = _build_comparison(db, rfq)
+    chosen = next((e for e in comparison["quotations"] if e["quotation_id"] == quotation_id), None)
+    if chosen is None:
+        raise AppError(404, "not_found", "Quotation not found for this RFQ")
+
+    clean_reason = (reason or "").strip() or None
+    if not chosen["is_top_score"] and not clean_reason:
+        raise AppError(
+            422,
+            "override_reason_required",
+            "Provide a written reason when awarding a bid other than the top score",
+            {"reason": "Required because the selected quotation is not ranked #1"},
+        )
+
+    moment = security.now()
+    snapshot = {
+        "weights": comparison["weights"],
+        "winner": {
+            "quotation_id": str(chosen["quotation_id"]),
+            "vendor_id": str(chosen["vendor_id"]),
+            "vendor_code": chosen["vendor_code"],
+            "vendor_name": chosen["vendor_name"],
+            "total_amount": str(chosen["total_amount"]),
+            "delivery_days": chosen["delivery_days"],
+            "vendor_rating": str(chosen["vendor_rating"]),
+            "total_score": str(chosen["total_score"]),
+            "rank": chosen["rank"],
+            "is_top_score": chosen["is_top_score"],
+        },
+        "scores": [
+            {
+                "quotation_id": str(e["quotation_id"]),
+                "vendor_code": e["vendor_code"],
+                "vendor_name": e["vendor_name"],
+                "total_amount": str(e["total_amount"]),
+                "delivery_days": e["delivery_days"],
+                "vendor_rating": str(e["vendor_rating"]),
+                "price_score": str(e["price_score"]),
+                "delivery_score": str(e["delivery_score"]),
+                "rating_score": str(e["rating_score"]),
+                "total_score": str(e["total_score"]),
+                "rank": e["rank"],
+            }
+            for e in comparison["quotations"]
+        ],
+    }
+
+    rfq.status = "awarded"
+    rfq.awarded_quotation_id = chosen["quotation_id"]
+    rfq.awarded_by = user.id
+    rfq.awarded_at = moment
+    rfq.award_reason = clean_reason
+    rfq.score_snapshot = snapshot
+
+    audit.record(
+        db,
+        user.id,
+        "rfq.awarded",
+        "rfq",
+        rfq.id,
+        {"status": "open"},
+        {
+            "status": "awarded",
+            "awarded_quotation_id": str(chosen["quotation_id"]),
+            "vendor_code": chosen["vendor_code"],
+            "total_score": str(chosen["total_score"]),
+            "is_top_score": chosen["is_top_score"],
+            "reason": clean_reason,
+        },
+    )
+    db.commit()
+    return get_rfq_detail(db, user, rfq.id)

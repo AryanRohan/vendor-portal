@@ -25,6 +25,7 @@ from app.schemas import (
     VendorDetailOut,
     VendorIn,
     VendorOut,
+    VendorRatingIn,
     VendorStatus,
     VendorStatusHistoryOut,
     VendorSummaryOut,
@@ -155,6 +156,16 @@ def decide(
     db: Session = Depends(get_db),
 ):
     return vendors.decide(db, user, vendor_id, body.action, body.reason)
+
+
+@router.patch("/{vendor_id}/rating", response_model=VendorOut)
+def update_rating(
+    vendor_id: UUID,
+    body: VendorRatingIn,
+    user: User = Depends(require("procurement", "admin")),
+    db: Session = Depends(get_db),
+):
+    return vendors.update_rating(db, user, vendor_id, body.rating)
 
 
 @router.post("/{vendor_id}/bank-changes", response_model=BankDetailOut, status_code=201)

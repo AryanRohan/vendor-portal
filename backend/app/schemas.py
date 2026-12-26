@@ -10,7 +10,7 @@ OnboardingStep = Literal["company", "contacts", "tax", "bank", "documents"]
 VendorStatus = Literal["draft", "submitted", "under_review", "approved", "rejected", "suspended"]
 DocType = Literal["tax_certificate", "business_license", "bank_letter", "insurance", "other"]
 VendorDecisionAction = Literal["start_review", "approve", "reject", "send_back", "suspend", "reinstate"]
-RFQStatus = Literal["draft", "open", "cancelled"]
+RFQStatus = Literal["draft", "open", "cancelled", "awarded"]
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -147,6 +147,7 @@ class VendorOut(Out):
     tax_registered_name: str | None
     status: str
     onboarding_step: str
+    rating: Decimal
     rejection_reason: str | None
     submitted_at: datetime | None
     reviewed_at: datetime | None
@@ -277,6 +278,10 @@ class VendorDecisionIn(BaseModel):
     reason: str | None = Field(None, max_length=500)
 
 
+class VendorRatingIn(BaseModel):
+    rating: Decimal = Field(ge=1, le=5, max_digits=3, decimal_places=2)
+
+
 class VendorSummaryOut(BaseModel):
     total: int
     by_status: dict[str, int]
@@ -347,6 +352,11 @@ class RFQOut(Out):
     created_by: UUID | None
     published_at: datetime | None
     cancelled_at: datetime | None
+    awarded_quotation_id: UUID | None = None
+    awarded_by: UUID | None = None
+    awarded_at: datetime | None = None
+    award_reason: str | None = None
+    score_snapshot: dict | None = None
     created_at: datetime
     updated_at: datetime
     item_count: int = 0
@@ -399,3 +409,61 @@ class QuotationOut(BaseModel):
     total_amount: Decimal
     submitted_at: datetime
     items: list[QuotationItemOut]
+
+
+class ComparisonWeightsOut(BaseModel):
+    price: int
+    delivery: int
+    rating: int
+
+
+class ComparisonEntryOut(BaseModel):
+    quotation_id: UUID
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    revision_no: int
+    total_amount: Decimal
+    delivery_days: int
+    vendor_rating: Decimal
+    submitted_at: datetime
+    price_score: Decimal
+    delivery_score: Decimal
+    rating_score: Decimal
+    total_score: Decimal
+    rank: int
+    is_top_score: bool
+    is_awarded: bool
+
+
+class ComparisonItemBidOut(BaseModel):
+    quotation_id: UUID
+    vendor_id: UUID
+    unit_price: Decimal
+    line_total: Decimal
+    is_lowest: bool
+
+
+class ComparisonItemRowOut(BaseModel):
+    rfq_item_id: UUID
+    line_order: int
+    description: str
+    quantity: Decimal
+    unit: str
+    bids: list[ComparisonItemBidOut]
+
+
+class RFQComparisonOut(BaseModel):
+    rfq_id: UUID
+    rfq_status: str
+    weights: ComparisonWeightsOut
+    quotations: list[ComparisonEntryOut]
+    items: list[ComparisonItemRowOut]
+    awarded_quotation_id: UUID | None
+    award_reason: str | None
+    awarded_at: datetime | None
+
+
+class RFQAwardIn(BaseModel):
+    quotation_id: UUID
+    reason: str | None = Field(None, max_length=500)

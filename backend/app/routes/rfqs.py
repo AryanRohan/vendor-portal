@@ -11,7 +11,9 @@ from app.repositories import rfqs as repo
 from app.schemas import (
     QuotationOut,
     QuotationSubmitIn,
+    RFQAwardIn,
     RFQCancelIn,
+    RFQComparisonOut,
     RFQCreateIn,
     RFQDetailOut,
     RFQOut,
@@ -134,3 +136,22 @@ def list_quotation_revisions(
     db: Session = Depends(get_db),
 ):
     return rfqs.list_unsealed_quotation_revisions(db, user, rfq_id, quotation_id)
+
+
+@router.get("/{rfq_id}/comparison", response_model=RFQComparisonOut)
+def comparison(
+    rfq_id: UUID,
+    user: User = Depends(internal),
+    db: Session = Depends(get_db),
+):
+    return rfqs.get_rfq_comparison(db, user, rfq_id)
+
+
+@router.post("/{rfq_id}/award", response_model=RFQDetailOut)
+def award(
+    rfq_id: UUID,
+    body: RFQAwardIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.award_rfq(db, user, rfq_id, body.quotation_id, body.reason)

@@ -24,7 +24,7 @@ VENDOR_STATUSES = ("draft", "submitted", "under_review", "approved", "rejected",
 ONBOARDING_STEPS = ("company", "contacts", "tax", "bank", "documents")
 BANK_STATUSES = ("pending", "active", "superseded", "rejected")
 DOC_TYPES = ("tax_certificate", "business_license", "bank_letter", "insurance", "other")
-RFQ_STATUSES = ("draft", "open", "cancelled")
+RFQ_STATUSES = ("draft", "open", "cancelled", "awarded")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -58,6 +58,7 @@ class Vendor(Base):
     __table_args__ = (
         CheckConstraint(_in("status", VENDOR_STATUSES), name="vendor_status"),
         CheckConstraint(_in("onboarding_step", ONBOARDING_STEPS), name="vendor_onboarding_step"),
+        CheckConstraint("rating >= 1.00 AND rating <= 5.00", name="vendor_rating_range"),
         Index("ix_vendors_tax_id_upper", text("upper(tax_id)"), unique=True),
     )
 
@@ -78,6 +79,7 @@ class Vendor(Base):
     tax_registered_name: Mapped[str | None] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(32), default="draft", server_default="draft", index=True)
     onboarding_step: Mapped[str] = mapped_column(String(32), default="company", server_default="company")
+    rating: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("3.00"), server_default="3.00")
     rejection_reason: Mapped[str | None] = mapped_column(String(500))
     submitted_at: Mapped[datetime | None]
     reviewed_at: Mapped[datetime | None]
@@ -251,6 +253,11 @@ class RFQ(Base):
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     published_at: Mapped[datetime | None]
     cancelled_at: Mapped[datetime | None]
+    awarded_quotation_id: Mapped[UUID | None] = mapped_column(ForeignKey("quotations.id"), unique=True)
+    awarded_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    awarded_at: Mapped[datetime | None]
+    award_reason: Mapped[str | None] = mapped_column(String(500))
+    score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 

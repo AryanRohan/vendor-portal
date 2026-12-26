@@ -18,6 +18,9 @@ _INT_LIMITS = {
     "login_max_failures": (1, 20),
     "login_window_minutes": (1, 1440),
     "login_lockout_minutes": (1, 1440),
+    "rfq_weight_price": (0, 100),
+    "rfq_weight_delivery": (0, 100),
+    "rfq_weight_rating": (0, 100),
 }
 
 

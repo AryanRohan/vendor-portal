@@ -7,11 +7,12 @@ const RFQ_TABS = [
   { id: '', label: 'All' },
   { id: 'draft', label: 'Draft' },
   { id: 'open', label: 'Open' },
+  { id: 'awarded', label: 'Awarded' },
   { id: 'cancelled', label: 'Cancelled' },
 ]
 
 function rfqDotClass(status) {
-  if (status === 'open') return 'active'
+  if (status === 'open' || status === 'awarded') return 'active'
   if (status === 'cancelled') return 'revoked'
   return ''
 }
@@ -766,6 +767,250 @@ function InternalBidsSection({ rfq }) {
   )
 }
 
+function ComparisonAwardSection({ rfq, isProc, onAwarded }) {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [selected, setSelected] = useState(null) // quotation entry pending confirmation
+  const [overrideReason, setOverrideReason] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const loadComparison = useCallback(async () => {
+    if (rfq.bids_sealed) return
+    setLoading(true)
+    try {
+      const comp = await api(`/rfqs/${rfq.id}/comparison`)
+      setData(comp)
+      setError('')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setLoading(false)
+    }
+  }, [rfq.id, rfq.bids_sealed])
+
+  useEffect(() => { loadComparison() }, [loadComparison])
+
+  if (rfq.bids_sealed) return null
+
+  async function confirmAward(entry) {
+    if (!entry.is_top_score && !overrideReason.trim()) {
+      setError('Enter a written reason before awarding a bid other than the top score')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await api(`/rfqs/${rfq.id}/award`, {
+        method: 'POST',
+        body: {
+          quotation_id: entry.quotation_id,
+          reason: overrideReason.trim() || null,
+        },
+      })
+      setSelected(null)
+      setOverrideReason('')
+      setNotice(`Awarded to ${entry.vendor_name}`)
+      await loadComparison()
+      if (onAwarded) await onAwarded()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card" style={{ marginTop: '20px' }}>
+      <div className="card-head">
+        <div>
+          <h2>Comparison and scoring</h2>
+          {data ? (
+            <p className="num">
+              Weights: Price {data.weights.price}% · Delivery {data.weights.delivery}% · Rating {data.weights.rating}%
+            </p>
+          ) : (
+            <p>Weighted score comparison after deadline</p>
+          )}
+        </div>
+        {rfq.status === 'awarded' && (
+          <span className="status-text">
+            <span className="status-dot active" />
+            <span>Awarded</span>
+          </span>
+        )}
+      </div>
+
+      {error && <div role="alert" className="notice error">{error}</div>}
+      {notice && <div role="status" className="notice success">{notice}</div>}
+
+      {loading ? (
+        <div className="empty-state">Calculating scores</div>
+      ) : !data || data.quotations.length === 0 ? (
+        <div className="empty-state">No quotations available to compare</div>
+      ) : (
+        <>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style={{ width: '64px' }}>Rank</th>
+                  <th>Vendor</th>
+                  <th style={{ textAlign: 'right' }}>Total price</th>
+                  <th style={{ textAlign: 'right' }}>Delivery</th>
+                  <th style={{ textAlign: 'right' }}>Rating</th>
+                  <th style={{ textAlign: 'right' }}>Total score</th>
+                  {isProc && rfq.status === 'open' && <th style={{ width: '100px' }}></th>}
+                </tr>
+              </thead>
+              <tbody>
+                {data.quotations.map((entry) => (
+                  <tr key={entry.quotation_id}>
+                    <td className="mono">#{entry.rank}</td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontWeight: 500 }}>{entry.vendor_name}</span>
+                        {entry.is_top_score && <span className="tag">Top score</span>}
+                        {entry.is_awarded && <span className="tag">Awarded</span>}
+                      </div>
+                      <div className="mono muted" style={{ fontSize: '12px' }}>
+                        {entry.vendor_code} · v{entry.revision_no}
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="mono" style={{ fontWeight: 500 }}>{fmtMoney(entry.total_amount)}</div>
+                      <div className="mono muted" style={{ fontSize: '12px' }}>{entry.price_score} pts</div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="num">{entry.delivery_days}d</div>
+                      <div className="mono muted" style={{ fontSize: '12px' }}>{entry.delivery_score} pts</div>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <div className="mono">{entry.vendor_rating} / 5</div>
+                      <div className="mono muted" style={{ fontSize: '12px' }}>{entry.rating_score} pts</div>
+                    </td>
+                    <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {entry.total_score}
+                    </td>
+                    {isProc && rfq.status === 'open' && (
+                      <td style={{ textAlign: 'right' }}>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${entry.is_top_score ? 'btn-primary' : ''}`}
+                          disabled={busy}
+                          onClick={() => {
+                            setSelected(entry)
+                            setOverrideReason('')
+                            setError('')
+                          }}
+                        >
+                          Award
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {selected && isProc && rfq.status === 'open' && (
+            <div style={{ marginTop: '16px', padding: '16px', border: '1px solid var(--border)', borderRadius: '6px' }}>
+              <div style={{ fontWeight: 500, marginBottom: '8px' }}>
+                Confirm award to {selected.vendor_name} (Rank #{selected.rank}, score {selected.total_score})
+              </div>
+              {!selected.is_top_score && (
+                <label className="field">
+                  <span className="field-label">Reason for not selecting top score (required)</span>
+                  <textarea
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    placeholder="Explain why this bid was selected over the highest-scoring quotation"
+                  />
+                </label>
+              )}
+              <div className="action-bar" style={{ marginTop: '8px' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy}
+                  onClick={() => confirmAward(selected)}
+                >
+                  {busy ? 'Awarding' : 'Confirm award'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => { setSelected(null); setOverrideReason('') }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {data.items.length > 0 && (
+            <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
+              <div className="card-head" style={{ marginBottom: '12px' }}>
+                <div>
+                  <h2 style={{ fontSize: '15px' }}>Side-by-side line items</h2>
+                  <p>Unit price and line total per vendor</p>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Item</th>
+                      <th>Qty</th>
+                      {data.quotations.map((entry) => (
+                        <th key={entry.quotation_id} style={{ textAlign: 'right' }}>
+                          {entry.vendor_name}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.items.map((row) => {
+                      const bidByQuotation = Object.fromEntries(row.bids.map((b) => [b.quotation_id, b]))
+                      return (
+                        <tr key={row.rfq_item_id}>
+                          <td style={{ fontWeight: 500 }}>{row.description}</td>
+                          <td className="mono secondary">{row.quantity} {row.unit}</td>
+                          {data.quotations.map((entry) => {
+                            const bid = bidByQuotation[entry.quotation_id]
+                            if (!bid) return <td key={entry.quotation_id} style={{ textAlign: 'right' }} className="muted">—</td>
+                            return (
+                              <td key={entry.quotation_id} style={{ textAlign: 'right' }}>
+                                <div
+                                  className="mono"
+                                  style={{ fontWeight: bid.is_lowest ? 600 : 400, color: bid.is_lowest ? 'var(--accent)' : undefined }}
+                                >
+                                  {fmtMoney(bid.unit_price)}
+                                </div>
+                                <div className="mono muted" style={{ fontSize: '12px' }}>
+                                  {fmtMoney(bid.line_total)}{bid.is_lowest ? ' · Lowest' : ''}
+                                </div>
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -867,6 +1112,17 @@ function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
             {rfq.cancel_reason && (
               <div className="notice error">
                 <strong>Cancelled:</strong> {rfq.cancel_reason}
+              </div>
+            )}
+
+            {rfq.status === 'awarded' && (
+              <div className="notice success">
+                <strong>Awarded</strong>
+                {!isVendor && rfq.score_snapshot?.winner
+                  ? ` to ${rfq.score_snapshot.winner.vendor_name} (score ${rfq.score_snapshot.winner.total_score})`
+                  : ''}
+                {rfq.awarded_at ? ` on ${fmtTime(rfq.awarded_at)}` : ''}
+                {!isVendor && rfq.award_reason ? ` — ${rfq.award_reason}` : ''}
               </div>
             )}
 
@@ -973,6 +1229,14 @@ function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
           </div>
         )}
       </div>
+
+      {!isVendor && (
+        <ComparisonAwardSection
+          rfq={rfq}
+          isProc={isProc}
+          onAwarded={async () => { await load(); if (onChanged) await onChanged() }}
+        />
+      )}
     </div>
   )
 }
