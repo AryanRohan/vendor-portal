@@ -1,4 +1,4 @@
-"""RFQ queries with centralized R8 invitation isolation.
+"""RFQ and quotation queries with centralized R8/R9 isolation.
 
 Vendors can ONLY see published RFQs (never 'draft') to which they are invited.
 Any other RFQ returns the exact same 404 as a missing ID.
@@ -9,7 +9,16 @@ from sqlalchemy import exists, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.errors import AppError
-from app.models import RFQ, RFQInvitation, RFQItem, User, Vendor
+from app.models import (
+    RFQ,
+    Quotation,
+    QuotationItem,
+    QuotationRevision,
+    RFQInvitation,
+    RFQItem,
+    User,
+    Vendor,
+)
 
 
 def next_rfq_code(db: Session) -> str:
@@ -98,9 +107,11 @@ def list_invitations(db: Session, rfq_id: UUID) -> list[dict]:
     ]
 
 
-def counts_for_rfqs(db: Session, rfq_ids: list[UUID]) -> tuple[dict[UUID, int], dict[UUID, int]]:
+def counts_for_rfqs(
+    db: Session, rfq_ids: list[UUID]
+) -> tuple[dict[UUID, int], dict[UUID, int], dict[UUID, int]]:
     if not rfq_ids:
-        return {}, {}
+        return {}, {}, {}
     item_counts = dict(
         db.execute(
             select(RFQItem.rfq_id, func.count())
@@ -115,4 +126,81 @@ def counts_for_rfqs(db: Session, rfq_ids: list[UUID]) -> tuple[dict[UUID, int], 
             .group_by(RFQInvitation.rfq_id)
         ).all()
     )
-    return item_counts, inv_counts
+    bid_counts = dict(
+        db.execute(
+            select(Quotation.rfq_id, func.count())
+            .where(Quotation.rfq_id.in_(rfq_ids))
+            .group_by(Quotation.rfq_id)
+        ).all()
+    )
+    return item_counts, inv_counts, bid_counts
+
+
+def vendor_submitted_rfq_ids(db: Session, vendor_id: UUID, rfq_ids: list[UUID]) -> set[UUID]:
+    if not rfq_ids:
+        return set()
+    return set(
+        db.scalars(
+            select(Quotation.rfq_id).where(
+                Quotation.vendor_id == vendor_id,
+                Quotation.rfq_id.in_(rfq_ids),
+            )
+        ).all()
+    )
+
+
+def get_quotation(db: Session, rfq_id: UUID, vendor_id: UUID, lock: bool = False) -> Quotation | None:
+    stmt = select(Quotation).where(Quotation.rfq_id == rfq_id, Quotation.vendor_id == vendor_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt)
+
+
+def get_revision_with_items(db: Session, quotation: Quotation, revision_no: int | None = None) -> dict:
+    rev_no = revision_no if revision_no is not None else quotation.current_revision_no
+    rev = db.scalar(
+        select(QuotationRevision).where(
+            QuotationRevision.quotation_id == quotation.id,
+            QuotationRevision.revision_no == rev_no,
+        )
+    )
+    vendor = db.get(Vendor, quotation.vendor_id)
+    rows = db.execute(
+        select(QuotationItem, RFQItem)
+        .join(RFQItem, RFQItem.id == QuotationItem.rfq_item_id)
+        .where(QuotationItem.revision_id == rev.id)
+        .order_by(RFQItem.line_order, RFQItem.id)
+    ).all()
+    return {
+        "id": quotation.id,
+        "rfq_id": quotation.rfq_id,
+        "vendor_id": quotation.vendor_id,
+        "vendor_code": vendor.vendor_code,
+        "vendor_name": vendor.name,
+        "revision_no": rev.revision_no,
+        "delivery_days": rev.delivery_days,
+        "notes": rev.notes,
+        "total_amount": rev.total_amount,
+        "submitted_at": rev.submitted_at,
+        "items": [
+            {
+                "rfq_item_id": rfq_item.id,
+                "description": rfq_item.description,
+                "quantity": rfq_item.quantity,
+                "unit": rfq_item.unit,
+                "unit_price": q_item.unit_price,
+                "line_total": q_item.line_total,
+            }
+            for q_item, rfq_item in rows
+        ],
+    }
+
+
+def list_quotations_for_rfq(db: Session, rfq_id: UUID) -> list[Quotation]:
+    stmt = (
+        select(Quotation)
+        .join(Vendor, Vendor.id == Quotation.vendor_id)
+        .where(Quotation.rfq_id == rfq_id)
+        .order_by(Vendor.name, Vendor.id)
+    )
+    return list(db.scalars(stmt).all())

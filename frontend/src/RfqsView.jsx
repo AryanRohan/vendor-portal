@@ -311,6 +311,341 @@ function RfqForm({ initial, onCancel, onSaved }) {
   )
 }
 
+function fmtMoney(value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return '0.00'
+  return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function QuotationItemsTable({ items }) {
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Description</th>
+            <th>Quantity</th>
+            <th>Unit</th>
+            <th style={{ textAlign: 'right' }}>Unit price</th>
+            <th style={{ textAlign: 'right' }}>Line total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <tr key={it.rfq_item_id}>
+              <td style={{ fontWeight: 500 }}>{it.description}</td>
+              <td className="mono">{it.quantity}</td>
+              <td className="secondary">{it.unit}</td>
+              <td className="mono" style={{ textAlign: 'right' }}>{fmtMoney(it.unit_price)}</td>
+              <td className="mono" style={{ textAlign: 'right', fontWeight: 500 }}>{fmtMoney(it.line_total)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function VendorQuotationSection({ rfq, items, onSubmitted }) {
+  const [quotation, setQuotation] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [prices, setPrices] = useState({})
+  const [deliveryDays, setDeliveryDays] = useState('14')
+  const [notes, setNotes] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const loadQuotation = useCallback(async () => {
+    setLoading(true)
+    try {
+      const q = await api(`/rfqs/${rfq.id}/quotation`)
+      setQuotation(q)
+      const nextPrices = {}
+      q.items.forEach((it) => { nextPrices[it.rfq_item_id] = String(it.unit_price) })
+      setPrices(nextPrices)
+      setDeliveryDays(String(q.delivery_days))
+      setNotes(q.notes || '')
+      setError('')
+    } catch (e) {
+      if (e.status === 404) {
+        setQuotation(null)
+        setPrices(Object.fromEntries(items.map((it) => [it.id, ''])))
+      } else {
+        setError(e.message)
+      }
+    } finally {
+      setLoading(false)
+    }
+  }, [rfq.id, items])
+
+  useEffect(() => { loadQuotation() }, [loadQuotation])
+
+  const canSubmit = rfq.status === 'open' && rfq.bids_sealed
+
+  const previewTotal = items.reduce((sum, it) => {
+    const p = Number(prices[it.id])
+    const qty = Number(it.quantity)
+    if (!Number.isFinite(p) || p < 0 || !Number.isFinite(qty)) return sum
+    return sum + p * qty
+  }, 0)
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const body = {
+        delivery_days: Number(deliveryDays),
+        notes: notes.trim() || null,
+        items: items.map((it) => ({
+          rfq_item_id: it.id,
+          unit_price: Number(prices[it.id]).toFixed(2),
+        })),
+      }
+      const saved = await api(`/rfqs/${rfq.id}/quotation`, { method: 'PUT', body })
+      setQuotation(saved)
+      setNotice(
+        saved.revision_no > 1
+          ? `Quotation updated (revision ${saved.revision_no}). Prices remain sealed until the deadline.`
+          : 'Quotation submitted. Prices remain sealed until the deadline.'
+      )
+      if (onSubmitted) await onSubmitted()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <h2>Your quotation</h2>
+          <p>
+            {quotation
+              ? `Revision ${quotation.revision_no} · Submitted ${fmtTime(quotation.submitted_at)}`
+              : canSubmit
+                ? 'Prices are sealed until the RFQ deadline passes'
+                : 'No quotation was submitted for this RFQ'}
+          </p>
+        </div>
+        {quotation && (
+          <span className="status-text">
+            <span className="status-dot active" />
+            <span>Submitted</span>
+          </span>
+        )}
+      </div>
+
+      {error && <div role="alert" className="notice error">{error}</div>}
+      {notice && <div role="status" className="notice success">{notice}</div>}
+
+      {loading ? (
+        <div className="empty-state">Loading quotation</div>
+      ) : (
+        <>
+          {quotation && !canSubmit && (
+            <>
+              <dl className="kv-list" style={{ marginBottom: '16px' }}>
+                <dt>Total amount</dt><dd className="mono" style={{ fontWeight: 600 }}>{fmtMoney(quotation.total_amount)}</dd>
+                <dt>Delivery lead time</dt><dd className="num">{quotation.delivery_days} day{quotation.delivery_days === 1 ? '' : 's'}</dd>
+                {quotation.notes && <><dt>Notes</dt><dd>{quotation.notes}</dd></>}
+              </dl>
+              <QuotationItemsTable items={quotation.items} />
+            </>
+          )}
+
+          {canSubmit && (
+            <form onSubmit={submit}>
+              <div className="table-wrap" style={{ marginBottom: '16px' }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Description</th>
+                      <th style={{ width: '100px' }}>Quantity</th>
+                      <th style={{ width: '80px' }}>Unit</th>
+                      <th style={{ width: '150px' }}>Unit price</th>
+                      <th style={{ width: '140px', textAlign: 'right' }}>Line total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((it) => {
+                      const p = Number(prices[it.id])
+                      const lineTotal = Number.isFinite(p) && p >= 0 ? p * Number(it.quantity) : null
+                      return (
+                        <tr key={it.id}>
+                          <td style={{ fontWeight: 500 }}>{it.description}</td>
+                          <td className="mono">{it.quantity}</td>
+                          <td className="secondary">{it.unit}</td>
+                          <td>
+                            <input
+                              type="number"
+                              required
+                              min="0"
+                              step="0.01"
+                              aria-label={`Unit price for ${it.description}`}
+                              value={prices[it.id] ?? ''}
+                              onChange={(e) => setPrices((prev) => ({ ...prev, [it.id]: e.target.value }))}
+                              placeholder="0.00"
+                            />
+                          </td>
+                          <td className="mono secondary" style={{ textAlign: 'right' }}>
+                            {lineTotal !== null && prices[it.id] !== '' ? fmtMoney(lineTotal) : '—'}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td colSpan={4} style={{ textAlign: 'right', fontWeight: 500 }}>Estimated total</td>
+                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(previewTotal)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div className="form-grid-2">
+                <label className="field">
+                  <span className="field-label">Delivery lead time (days)</span>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max="3650"
+                    step="1"
+                    value={deliveryDays}
+                    onChange={(e) => setDeliveryDays(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Notes (optional)</span>
+                  <input
+                    type="text"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Warranty, shipping terms, or assumptions"
+                  />
+                </label>
+              </div>
+
+              <div className="action-bar" style={{ marginTop: '4px' }}>
+                <button type="submit" className="btn btn-primary" disabled={busy}>
+                  {busy ? 'Saving' : quotation ? 'Update quotation' : 'Submit quotation'}
+                </button>
+              </div>
+            </form>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function InternalBidsSection({ rfq }) {
+  const [quotations, setQuotations] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [expandedId, setExpandedId] = useState(null)
+
+  useEffect(() => {
+    if (rfq.bids_sealed) return
+    setLoading(true)
+    api(`/rfqs/${rfq.id}/quotations`)
+      .then((rows) => { setQuotations(rows); setError('') })
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false))
+  }, [rfq.id, rfq.bids_sealed])
+
+  if (rfq.bids_sealed) {
+    return (
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <h2>Bids received</h2>
+            <p className="num">Sealed until {fmtTime(rfq.deadline)}</p>
+          </div>
+          <span className="mono" style={{ fontSize: '20px', fontWeight: 600 }}>{rfq.bids_received ?? 0}</span>
+        </div>
+        <div className="notice" style={{ marginBottom: 0 }}>
+          Bids are sealed until <span className="num">{fmtTime(rfq.deadline)}</span>. Prices and vendor identities are withheld until the deadline passes.
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="card">
+      <div className="card-head">
+        <div>
+          <h2>Submitted quotations</h2>
+          <p>{quotations.length} unsealed after deadline</p>
+        </div>
+      </div>
+
+      {error && <div role="alert" className="notice error">{error}</div>}
+
+      {loading ? (
+        <div className="empty-state">Loading quotations</div>
+      ) : quotations.length === 0 ? (
+        <div className="empty-state">No quotations were submitted before the deadline</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Vendor</th>
+                <th>Rev</th>
+                <th>Delivery</th>
+                <th style={{ textAlign: 'right' }}>Total</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {quotations.map((q) => {
+                const isOpen = expandedId === q.id
+                return (
+                  <tr key={q.id}>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{q.vendor_name}</div>
+                      <div className="mono muted" style={{ fontSize: '12px' }}>{q.vendor_code}</div>
+                      {isOpen && (
+                        <div style={{ marginTop: '12px' }}>
+                          <QuotationItemsTable items={q.items} />
+                          {q.notes && (
+                            <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>
+                              Note: {q.notes}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td className="mono secondary">v{q.revision_no}</td>
+                    <td className="num secondary">{q.delivery_days}d</td>
+                    <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(q.total_amount)}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setExpandedId(isOpen ? null : q.id)}
+                      >
+                        {isOpen ? 'Hide' : 'Items'}
+                      </button>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -477,33 +812,44 @@ function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
               </div>
             )}
           </div>
+          {isVendor && (
+            <VendorQuotationSection
+              rfq={rfq}
+              items={items}
+              onSubmitted={async () => { await load(); if (onChanged) await onChanged() }}
+            />
+          )}
         </div>
 
         {!isVendor && (
-          <div className="card">
-            <div className="card-head">
-              <div>
-                <h2>Invited vendors</h2>
-                <p>{invitations?.length || 0} invited</p>
+          <div>
+            <InternalBidsSection rfq={rfq} />
+
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Invited vendors</h2>
+                  <p>{invitations?.length || 0} invited</p>
+                </div>
               </div>
-            </div>
-            {!invitations?.length ? (
-              <div className="empty-state">No vendors invited yet</div>
-            ) : (
-              <ul className="timeline">
-                {invitations.map((inv) => (
-                  <li key={inv.vendor_id}>
-                    <div className="timeline-head">
-                      <div>
-                        <div style={{ fontWeight: 500 }}>{inv.vendor_name}</div>
-                        <div className="mono muted" style={{ fontSize: '12px' }}>{inv.vendor_code}</div>
+              {!invitations?.length ? (
+                <div className="empty-state">No vendors invited yet</div>
+              ) : (
+                <ul className="timeline">
+                  {invitations.map((inv) => (
+                    <li key={inv.vendor_id}>
+                      <div className="timeline-head">
+                        <div>
+                          <div style={{ fontWeight: 500 }}>{inv.vendor_name}</div>
+                          <div className="mono muted" style={{ fontSize: '12px' }}>{inv.vendor_code}</div>
+                        </div>
+                        <StatusLabel status={inv.vendor_status} />
                       </div>
-                      <StatusLabel status={inv.vendor_status} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -662,6 +1008,8 @@ export default function RfqsView({ me }) {
                   <th>Title</th>
                   <th>Items</th>
                   {!isVendor && <th>Invited</th>}
+                  {!isVendor && <th>Bids</th>}
+                  {isVendor && <th>Quotation</th>}
                   <th>Deadline</th>
                   <th>Status</th>
                 </tr>
@@ -685,6 +1033,19 @@ export default function RfqsView({ me }) {
                     </td>
                     <td className="mono secondary">{r.item_count}</td>
                     {!isVendor && <td className="mono secondary">{r.invited_count}</td>}
+                    {!isVendor && (
+                      <td className="mono secondary">
+                        {r.bids_received ?? 0}{' '}
+                        <span className="muted" style={{ fontFamily: 'inherit', fontSize: '12px' }}>
+                          ({r.bids_sealed ? 'Sealed' : 'Unsealed'})
+                        </span>
+                      </td>
+                    )}
+                    {isVendor && (
+                      <td className="secondary">
+                        {r.my_quotation_submitted ? 'Submitted' : 'Pending'}
+                      </td>
+                    )}
                     <td className="num secondary">{fmtTime(r.deadline)}</td>
                     <td><RfqStatus status={r.status} /></td>
                   </tr>

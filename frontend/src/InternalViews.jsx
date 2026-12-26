@@ -951,6 +951,7 @@ export function AuditView() {
             <option value="rfq.updated">rfq.updated</option>
             <option value="rfq.published">rfq.published</option>
             <option value="rfq.cancelled">rfq.cancelled</option>
+            <option value="quotation.submitted">quotation.submitted</option>
             <option value="user.locked">user.locked</option>
             <option value="user.unlocked">user.unlocked</option>
             <option value="auth.refresh_reuse_detected">auth.refresh_reuse_detected</option>

@@ -351,6 +351,9 @@ class RFQOut(Out):
     updated_at: datetime
     item_count: int = 0
     invited_count: int | None = None
+    bids_received: int | None = None
+    bids_sealed: bool = True
+    my_quotation_submitted: bool | None = None
 
 
 class RFQDetailOut(BaseModel):
@@ -362,3 +365,37 @@ class RFQDetailOut(BaseModel):
 class RFQSummaryOut(BaseModel):
     total: int
     by_status: dict[str, int]
+
+
+class QuotationItemIn(BaseModel):
+    rfq_item_id: UUID
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class QuotationSubmitIn(BaseModel):
+    delivery_days: int = Field(gt=0, le=3650)
+    notes: str | None = Field(None, max_length=2000)
+    items: list[QuotationItemIn] = Field(min_length=1)
+
+
+class QuotationItemOut(BaseModel):
+    rfq_item_id: UUID
+    description: str
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class QuotationOut(BaseModel):
+    id: UUID
+    rfq_id: UUID
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    revision_no: int
+    delivery_days: int
+    notes: str | None
+    total_amount: Decimal
+    submitted_at: datetime
+    items: list[QuotationItemOut]

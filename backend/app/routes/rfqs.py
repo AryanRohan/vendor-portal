@@ -9,6 +9,8 @@ from app.deps import require
 from app.models import User
 from app.repositories import rfqs as repo
 from app.schemas import (
+    QuotationOut,
+    QuotationSubmitIn,
     RFQCancelIn,
     RFQCreateIn,
     RFQDetailOut,
@@ -21,6 +23,7 @@ from app.services import rfqs
 
 router = APIRouter(prefix="/rfqs", tags=["rfqs"])
 procurement_only = require("procurement")
+vendor_only = require("vendor")
 internal = require("admin", "procurement", "finance")
 viewers = require("admin", "procurement", "finance", "vendor")
 
@@ -84,3 +87,31 @@ def cancel(
     db: Session = Depends(get_db),
 ):
     return rfqs.cancel_rfq(db, user, rfq_id, body.reason)
+
+
+@router.put("/{rfq_id}/quotation", response_model=QuotationOut)
+def submit_quotation(
+    rfq_id: UUID,
+    body: QuotationSubmitIn,
+    user: User = Depends(vendor_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.submit_quotation(db, user, rfq_id, body.model_dump())
+
+
+@router.get("/{rfq_id}/quotation", response_model=QuotationOut)
+def get_my_quotation(
+    rfq_id: UUID,
+    user: User = Depends(vendor_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.get_own_quotation(db, user, rfq_id)
+
+
+@router.get("/{rfq_id}/quotations", response_model=list[QuotationOut])
+def list_quotations(
+    rfq_id: UUID,
+    user: User = Depends(internal),
+    db: Session = Depends(get_db),
+):
+    return rfqs.list_unsealed_quotations(db, user, rfq_id)

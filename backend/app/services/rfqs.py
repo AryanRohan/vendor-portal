@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -6,9 +7,20 @@ from sqlalchemy.orm import Session
 
 from app import security
 from app.errors import AppError
-from app.models import RFQ, RFQInvitation, RFQItem, User, Vendor
+from app.models import (
+    RFQ,
+    Quotation,
+    QuotationItem,
+    QuotationRevision,
+    RFQInvitation,
+    RFQItem,
+    User,
+    Vendor,
+)
 from app.repositories import rfqs as repo
 from app.services import audit
+
+_TWO_DP = Decimal("0.01")
 
 
 def _normalize_utc(dt: datetime) -> datetime:
@@ -17,8 +29,12 @@ def _normalize_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _is_sealed(rfq: RFQ, moment: datetime | None = None) -> bool:
+    check = moment or security.now()
+    return check < _normalize_utc(rfq.deadline)
+
+
 def _validate_approved_vendors(db: Session, vendor_ids: list[UUID]) -> list[UUID]:
-    """Deduplicate vendor IDs and confirm every invited vendor exists and is approved (R8)."""
     unique_ids = list(dict.fromkeys(vendor_ids))
     if not unique_ids:
         return []
@@ -37,7 +53,15 @@ def _validate_approved_vendors(db: Session, vendor_ids: list[UUID]) -> list[UUID
     return unique_ids
 
 
-def _rfq_to_dict(rfq: RFQ, user: User, item_count: int, invited_count: int) -> dict:
+def _rfq_to_dict(
+    rfq: RFQ,
+    user: User,
+    item_count: int,
+    invited_count: int,
+    bids_received: int,
+    my_submitted: bool | None,
+) -> dict:
+    is_vendor = user.role == "vendor"
     return {
         "id": rfq.id,
         "rfq_code": rfq.rfq_code,
@@ -52,24 +76,42 @@ def _rfq_to_dict(rfq: RFQ, user: User, item_count: int, invited_count: int) -> d
         "created_at": rfq.created_at,
         "updated_at": rfq.updated_at,
         "item_count": item_count,
-        # Never expose how many competitors are invited to a vendor (R8/R2).
-        "invited_count": None if user.role == "vendor" else invited_count,
+        # Vendors never learn competitor invitation or bid counts (R8/R9).
+        "invited_count": None if is_vendor else invited_count,
+        "bids_received": None if is_vendor else bids_received,
+        "bids_sealed": _is_sealed(rfq),
+        "my_quotation_submitted": my_submitted if is_vendor else None,
     }
 
 
 def list_rfqs_out(db: Session, user: User, **filters) -> list[dict]:
     rows = repo.list_rfqs(db, user, **filters)
-    item_counts, inv_counts = repo.counts_for_rfqs(db, [r.id for r in rows])
-    return [_rfq_to_dict(r, user, item_counts.get(r.id, 0), inv_counts.get(r.id, 0)) for r in rows]
+    ids = [r.id for r in rows]
+    item_counts, inv_counts, bid_counts = repo.counts_for_rfqs(db, ids)
+    submitted_ids = repo.vendor_submitted_rfq_ids(db, user.vendor_id, ids) if user.role == "vendor" else set()
+    return [
+        _rfq_to_dict(
+            r,
+            user,
+            item_counts.get(r.id, 0),
+            inv_counts.get(r.id, 0),
+            bid_counts.get(r.id, 0),
+            r.id in submitted_ids if user.role == "vendor" else None,
+        )
+        for r in rows
+    ]
 
 
 def get_rfq_detail(db: Session, user: User, rfq_id: UUID) -> dict:
     rfq = repo.get_rfq(db, user, rfq_id)
     items = repo.list_items(db, rfq.id)
-    invitations = None if user.role == "vendor" else repo.list_invitations(db, rfq.id)
+    is_vendor = user.role == "vendor"
+    invitations = None if is_vendor else repo.list_invitations(db, rfq.id)
+    _, _, bid_counts = repo.counts_for_rfqs(db, [rfq.id])
+    my_submitted = (repo.get_quotation(db, rfq.id, user.vendor_id) is not None) if is_vendor else None
     inv_count = 0 if invitations is None else len(invitations)
     return {
-        "rfq": _rfq_to_dict(rfq, user, len(items), inv_count),
+        "rfq": _rfq_to_dict(rfq, user, len(items), inv_count, bid_counts.get(rfq.id, 0), my_submitted),
         "items": items,
         "invitations": invitations,
     }
@@ -184,7 +226,6 @@ def publish_rfq(db: Session, user: User, rfq_id: UUID) -> dict:
     if missing:
         raise AppError(422, "incomplete_rfq", "Complete all required RFQ fields before publishing", missing)
 
-    # Re-check every invited vendor is still approved (e.g. not suspended after draft creation).
     _validate_approved_vendors(db, [inv["vendor_id"] for inv in invitations])
 
     rfq.status = "open"
@@ -221,3 +262,109 @@ def cancel_rfq(db: Session, user: User, rfq_id: UUID, reason: str) -> dict:
     )
     db.commit()
     return get_rfq_detail(db, user, rfq.id)
+
+
+def submit_quotation(db: Session, user: User, rfq_id: UUID, data: dict) -> dict:
+    rfq = repo.get_rfq(db, user, rfq_id, lock=True)
+    if rfq.status != "open":
+        raise AppError(409, "invalid_transition", "Quotations can only be submitted for open RFQs")
+
+    vendor = db.get(Vendor, user.vendor_id)
+    if vendor is None or vendor.status != "approved":
+        raise AppError(409, "vendor_not_approved", "Only approved vendors can submit quotations")
+
+    moment = security.now()
+    if moment >= _normalize_utc(rfq.deadline):
+        raise AppError(409, "deadline_passed", "The deadline for this RFQ has passed")
+
+    rfq_items = {it.id: it for it in repo.list_items(db, rfq.id)}
+    submitted_items = data["items"]
+    submitted_ids = [it["rfq_item_id"] for it in submitted_items]
+    if len(submitted_ids) != len(set(submitted_ids)):
+        raise AppError(422, "validation_error", "Duplicate line item in quotation")
+    if set(submitted_ids) != set(rfq_items.keys()):
+        raise AppError(
+            422,
+            "validation_error",
+            "Provide a unit price for every RFQ line item",
+            {"items": "Exact match with RFQ line items is required"},
+        )
+
+    quotation = repo.get_quotation(db, rfq.id, vendor.id, lock=True)
+    if quotation is None:
+        quotation = Quotation(rfq_id=rfq.id, vendor_id=vendor.id, current_revision_no=1)
+        db.add(quotation)
+        db.flush()
+        rev_no = 1
+    else:
+        rev_no = quotation.current_revision_no + 1
+        quotation.current_revision_no = rev_no
+
+    total = Decimal("0.00")
+    line_rows: list[QuotationItem] = []
+    for entry in submitted_items:
+        rfq_item = rfq_items[entry["rfq_item_id"]]
+        unit_price = Decimal(entry["unit_price"]).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+        line_total = (unit_price * rfq_item.quantity).quantize(_TWO_DP, rounding=ROUND_HALF_UP)
+        total += line_total
+        line_rows.append(
+            QuotationItem(
+                rfq_item_id=rfq_item.id,
+                unit_price=unit_price,
+                line_total=line_total,
+            )
+        )
+
+    rev = QuotationRevision(
+        quotation_id=quotation.id,
+        revision_no=rev_no,
+        delivery_days=data["delivery_days"],
+        notes=(data.get("notes") or "").strip() or None,
+        total_amount=total,
+        submitted_at=moment,
+    )
+    db.add(rev)
+    db.flush()
+    for row in line_rows:
+        row.revision_id = rev.id
+        db.add(row)
+
+    # IMPORTANT (R9): NEVER store prices, totals, or delivery days in audit_logs
+    # so even an Admin reading the audit log cannot peek at sealed bids early.
+    audit.record(
+        db,
+        user.id,
+        "quotation.submitted",
+        "quotation",
+        quotation.id,
+        None,
+        {
+            "rfq_code": rfq.rfq_code,
+            "vendor_code": vendor.vendor_code,
+            "revision_no": rev_no,
+            "item_count": len(line_rows),
+        },
+    )
+    db.commit()
+    return repo.get_revision_with_items(db, quotation, rev_no)
+
+
+def get_own_quotation(db: Session, user: User, rfq_id: UUID) -> dict:
+    rfq = repo.get_rfq(db, user, rfq_id)
+    quotation = repo.get_quotation(db, rfq.id, user.vendor_id)
+    if quotation is None:
+        raise AppError(404, "not_found", "Quotation not found")
+    return repo.get_revision_with_items(db, quotation)
+
+
+def list_unsealed_quotations(db: Session, user: User, rfq_id: UUID) -> list[dict]:
+    rfq = repo.get_rfq(db, user, rfq_id)
+    if _is_sealed(rfq):
+        raise AppError(
+            409,
+            "bids_sealed",
+            "Bids are sealed until the RFQ deadline passes",
+            {"deadline": _normalize_utc(rfq.deadline).isoformat()},
+        )
+    quotations = repo.list_quotations_for_rfq(db, rfq.id)
+    return [repo.get_revision_with_items(db, q) for q in quotations]
