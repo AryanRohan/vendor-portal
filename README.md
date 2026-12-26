@@ -4,6 +4,7 @@ Week 1 foundation completed (**`R1–R6` + `R21` audit log**). Ready for Demo 1.
 
 ## Documentation & CI
 - **R1–R6 guide (implementation + user walkthrough):** [docs/R1-R6-DOCUMENTATION.md](docs/R1-R6-DOCUMENTATION.md)
+- **R8–R11 guide (implementation + user walkthrough):** [docs/R8-R11-DOCUMENTATION.md](docs/R8-R11-DOCUMENTATION.md)
 - **Database diagram & constraints:** [docs/database-diagram.md](docs/database-diagram.md)
 - **API outline (OpenAPI / Swagger):** http://localhost:8000/docs
 - **CI workflow:** [.github/workflows/ci.yml](.github/workflows/ci.yml) (runs `pytest --cov=app --cov-fail-under=80` on PostgreSQL 16 + `vite build`)
@@ -34,4 +35,8 @@ docker compose exec -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:54
 - [x] **R4** multi-step vendor onboarding (Company, Contacts, Tax, Bank, Documents with draft save/resume, single-primary constraint, validated PDF/JPG/PNG uploads ≤10 MB)
 - [x] **R5** vendor status lifecycle (`draft → submitted → under_review → approved / rejected`, send back, suspend, reinstate, history & audit)
 - [x] **R6** dual-approval bank detail changes (one active & one pending partial unique index, 2nd internal user required, masked accounts, dedicated Bank approvals queue)
-- [ ] **R7** document expiry warnings & quote-block guard (next)
+- [ ] **R7** document expiry warnings & quote-block guard (deferred)
+- [x] **R8** RFQs, line items, and approved vendor invitations (`RFQ-xxxx`, centralized `scoped_rfqs()` isolation, draft/open/cancelled lifecycle)
+- [x] **R9** sealed bids (`PUT /rfqs/{id}/quotation`, server-side `Decimal` totals, count-only before deadline, zero price leak in API & audit log)
+- [x] **R10** quotation revision history (`quotation_revisions`, immutable history endpoints, server-clock deadline enforcement)
+- [x] **R11** side-by-side comparison, weighted scoring & award (`60/25/15` configurable weights, vendor ratings, mandatory override reason, `score_snapshot`)
