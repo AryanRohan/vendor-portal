@@ -108,6 +108,15 @@ def get_my_quotation(
     return rfqs.get_own_quotation(db, user, rfq_id)
 
 
+@router.get("/{rfq_id}/quotation/revisions", response_model=list[QuotationOut])
+def list_my_quotation_revisions(
+    rfq_id: UUID,
+    user: User = Depends(vendor_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.list_own_quotation_revisions(db, user, rfq_id)
+
+
 @router.get("/{rfq_id}/quotations", response_model=list[QuotationOut])
 def list_quotations(
     rfq_id: UUID,
@@ -115,3 +124,13 @@ def list_quotations(
     db: Session = Depends(get_db),
 ):
     return rfqs.list_unsealed_quotations(db, user, rfq_id)
+
+
+@router.get("/{rfq_id}/quotations/{quotation_id}/revisions", response_model=list[QuotationOut])
+def list_quotation_revisions(
+    rfq_id: UUID,
+    quotation_id: UUID,
+    user: User = Depends(internal),
+    db: Session = Depends(get_db),
+):
+    return rfqs.list_unsealed_quotation_revisions(db, user, rfq_id, quotation_id)

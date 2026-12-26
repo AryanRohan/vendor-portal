@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { IconArrowLeft } from './icons.jsx'
 import { StatusLabel, fmtTime } from './VendorOnboarding.jsx'
@@ -346,8 +346,60 @@ function QuotationItemsTable({ items }) {
   )
 }
 
+function RevisionHistoryList({ revisions, currentRevNo }) {
+  const [openRev, setOpenRev] = useState(null)
+
+  if (!revisions || revisions.length === 0) return null
+
+  return (
+    <ul className="timeline">
+      {revisions.map((rev) => {
+        const isCurrent = currentRevNo !== undefined && rev.revision_no === currentRevNo
+        const isOpen = openRev === rev.revision_no
+        return (
+          <li key={rev.revision_no}>
+            <div className="timeline-head" style={{ alignItems: 'center' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span className="mono" style={{ fontWeight: 600 }}>v{rev.revision_no}</span>
+                  {isCurrent && (
+                    <span className="tag">Current</span>
+                  )}
+                  <span className="mono" style={{ fontWeight: 500 }}>{fmtMoney(rev.total_amount)}</span>
+                  <span className="num muted" style={{ fontSize: '12px' }}>{rev.delivery_days}d delivery</span>
+                </div>
+                <div className="num muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                  Submitted {fmtTime(rev.submitted_at)}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setOpenRev(isOpen ? null : rev.revision_no)}
+              >
+                {isOpen ? 'Hide' : 'Items'}
+              </button>
+            </div>
+            {rev.notes && (
+              <p className="secondary" style={{ fontSize: '13px', margin: '6px 0 0' }}>
+                {rev.notes}
+              </p>
+            )}
+            {isOpen && (
+              <div style={{ marginTop: '10px' }}>
+                <QuotationItemsTable items={rev.items} />
+              </div>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function VendorQuotationSection({ rfq, items, onSubmitted }) {
   const [quotation, setQuotation] = useState(null)
+  const [revisions, setRevisions] = useState([])
   const [loading, setLoading] = useState(true)
   const [prices, setPrices] = useState({})
   const [deliveryDays, setDeliveryDays] = useState('14')
@@ -359,8 +411,12 @@ function VendorQuotationSection({ rfq, items, onSubmitted }) {
   const loadQuotation = useCallback(async () => {
     setLoading(true)
     try {
-      const q = await api(`/rfqs/${rfq.id}/quotation`)
+      const [q, revs] = await Promise.all([
+        api(`/rfqs/${rfq.id}/quotation`),
+        api(`/rfqs/${rfq.id}/quotation/revisions`),
+      ])
       setQuotation(q)
+      setRevisions(revs)
       const nextPrices = {}
       q.items.forEach((it) => { nextPrices[it.rfq_item_id] = String(it.unit_price) })
       setPrices(nextPrices)
@@ -370,6 +426,7 @@ function VendorQuotationSection({ rfq, items, onSubmitted }) {
     } catch (e) {
       if (e.status === 404) {
         setQuotation(null)
+        setRevisions([])
         setPrices(Object.fromEntries(items.map((it) => [it.id, ''])))
       } else {
         setError(e.message)
@@ -406,9 +463,11 @@ function VendorQuotationSection({ rfq, items, onSubmitted }) {
       }
       const saved = await api(`/rfqs/${rfq.id}/quotation`, { method: 'PUT', body })
       setQuotation(saved)
+      const revs = await api(`/rfqs/${rfq.id}/quotation/revisions`)
+      setRevisions(revs)
       setNotice(
         saved.revision_no > 1
-          ? `Quotation updated (revision ${saved.revision_no}). Prices remain sealed until the deadline.`
+          ? `Quotation updated (revision ${saved.revision_no}). Previous revisions are preserved and sealed until the deadline.`
           : 'Quotation submitted. Prices remain sealed until the deadline.'
       )
       if (onSubmitted) await onSubmitted()
@@ -539,6 +598,18 @@ function VendorQuotationSection({ rfq, items, onSubmitted }) {
               </div>
             </form>
           )}
+
+          {revisions.length > 0 && (
+            <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
+              <div className="card-head" style={{ marginBottom: '12px' }}>
+                <div>
+                  <h2 style={{ fontSize: '15px' }}>Revision history</h2>
+                  <p>{revisions.length} revision{revisions.length === 1 ? '' : 's'} kept · server clock decides deadline</p>
+                </div>
+              </div>
+              <RevisionHistoryList revisions={revisions} currentRevNo={quotation?.revision_no} />
+            </div>
+          )}
         </>
       )}
     </div>
@@ -549,7 +620,9 @@ function InternalBidsSection({ rfq }) {
   const [quotations, setQuotations] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [expandedId, setExpandedId] = useState(null)
+  const [expanded, setExpanded] = useState(null) // { id, mode: 'items' | 'history' }
+  const [historyCache, setHistoryCache] = useState({})
+  const [historyLoading, setHistoryLoading] = useState(null)
 
   useEffect(() => {
     if (rfq.bids_sealed) return
@@ -559,6 +632,25 @@ function InternalBidsSection({ rfq }) {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false))
   }, [rfq.id, rfq.bids_sealed])
+
+  async function toggleHistory(quotationId) {
+    if (expanded?.id === quotationId && expanded.mode === 'history') {
+      setExpanded(null)
+      return
+    }
+    setExpanded({ id: quotationId, mode: 'history' })
+    if (historyCache[quotationId]) return
+    setHistoryLoading(quotationId)
+    try {
+      const revs = await api(`/rfqs/${rfq.id}/quotations/${quotationId}/revisions`)
+      setHistoryCache((prev) => ({ ...prev, [quotationId]: revs }))
+      setError('')
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setHistoryLoading(null)
+    }
+  }
 
   if (rfq.bids_sealed) {
     return (
@@ -606,36 +698,64 @@ function InternalBidsSection({ rfq }) {
             </thead>
             <tbody>
               {quotations.map((q) => {
-                const isOpen = expandedId === q.id
+                const itemsOpen = expanded?.id === q.id && expanded.mode === 'items'
+                const historyOpen = expanded?.id === q.id && expanded.mode === 'history'
                 return (
-                  <tr key={q.id}>
-                    <td>
-                      <div style={{ fontWeight: 500 }}>{q.vendor_name}</div>
-                      <div className="mono muted" style={{ fontSize: '12px' }}>{q.vendor_code}</div>
-                      {isOpen && (
-                        <div style={{ marginTop: '12px' }}>
-                          <QuotationItemsTable items={q.items} />
-                          {q.notes && (
-                            <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>
-                              Note: {q.notes}
-                            </p>
+                  <Fragment key={q.id}>
+                    <tr>
+                      <td>
+                        <div style={{ fontWeight: 500 }}>{q.vendor_name}</div>
+                        <div className="mono muted" style={{ fontSize: '12px' }}>{q.vendor_code}</div>
+                      </td>
+                      <td className="mono secondary">v{q.revision_no}</td>
+                      <td className="num secondary">{q.delivery_days}d</td>
+                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(q.total_amount)}</td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setExpanded(itemsOpen ? null : { id: q.id, mode: 'items' })}
+                        >
+                          {itemsOpen ? 'Hide' : 'Items'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => toggleHistory(q.id)}
+                        >
+                          {historyOpen ? 'Close history' : 'History'}
+                        </button>
+                      </td>
+                    </tr>
+                    {(itemsOpen || historyOpen) && (
+                      <tr>
+                        <td colSpan={5} style={{ background: 'var(--bg-subtle, var(--surface))' }}>
+                          {itemsOpen && (
+                            <div>
+                              <QuotationItemsTable items={q.items} />
+                              {q.notes && (
+                                <p className="muted" style={{ fontSize: '12px', marginTop: '8px' }}>
+                                  Note: {q.notes}
+                                </p>
+                              )}
+                            </div>
                           )}
-                        </div>
-                      )}
-                    </td>
-                    <td className="mono secondary">v{q.revision_no}</td>
-                    <td className="num secondary">{q.delivery_days}d</td>
-                    <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(q.total_amount)}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => setExpandedId(isOpen ? null : q.id)}
-                      >
-                        {isOpen ? 'Hide' : 'Items'}
-                      </button>
-                    </td>
-                  </tr>
+                          {historyOpen && (
+                            <div>
+                              {historyLoading === q.id ? (
+                                <div className="empty-state" style={{ padding: '12px 0' }}>Loading revision history</div>
+                              ) : (
+                                <RevisionHistoryList
+                                  revisions={historyCache[q.id] || []}
+                                  currentRevNo={q.revision_no}
+                                />
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 )
               })}
             </tbody>

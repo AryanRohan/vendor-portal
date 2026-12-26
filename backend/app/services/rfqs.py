@@ -357,6 +357,14 @@ def get_own_quotation(db: Session, user: User, rfq_id: UUID) -> dict:
     return repo.get_revision_with_items(db, quotation)
 
 
+def list_own_quotation_revisions(db: Session, user: User, rfq_id: UUID) -> list[dict]:
+    rfq = repo.get_rfq(db, user, rfq_id)
+    quotation = repo.get_quotation(db, rfq.id, user.vendor_id)
+    if quotation is None:
+        raise AppError(404, "not_found", "Quotation not found")
+    return repo.list_revisions_with_items(db, quotation)
+
+
 def list_unsealed_quotations(db: Session, user: User, rfq_id: UUID) -> list[dict]:
     rfq = repo.get_rfq(db, user, rfq_id)
     if _is_sealed(rfq):
@@ -368,3 +376,18 @@ def list_unsealed_quotations(db: Session, user: User, rfq_id: UUID) -> list[dict
         )
     quotations = repo.list_quotations_for_rfq(db, rfq.id)
     return [repo.get_revision_with_items(db, q) for q in quotations]
+
+
+def list_unsealed_quotation_revisions(db: Session, user: User, rfq_id: UUID, quotation_id: UUID) -> list[dict]:
+    rfq = repo.get_rfq(db, user, rfq_id)
+    if _is_sealed(rfq):
+        raise AppError(
+            409,
+            "bids_sealed",
+            "Bids are sealed until the RFQ deadline passes",
+            {"deadline": _normalize_utc(rfq.deadline).isoformat()},
+        )
+    quotation = repo.get_quotation_by_id(db, rfq.id, quotation_id)
+    if quotation is None:
+        raise AppError(404, "not_found", "Quotation not found")
+    return repo.list_revisions_with_items(db, quotation)

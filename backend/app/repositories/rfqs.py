@@ -196,6 +196,60 @@ def get_revision_with_items(db: Session, quotation: Quotation, revision_no: int 
     }
 
 
+def get_quotation_by_id(db: Session, rfq_id: UUID, quotation_id: UUID) -> Quotation | None:
+    return db.scalar(
+        select(Quotation).where(Quotation.id == quotation_id, Quotation.rfq_id == rfq_id)
+    )
+
+
+def list_revisions_with_items(db: Session, quotation: Quotation) -> list[dict]:
+    revs = list(
+        db.scalars(
+            select(QuotationRevision)
+            .where(QuotationRevision.quotation_id == quotation.id)
+            .order_by(QuotationRevision.revision_no.desc())
+        ).all()
+    )
+    if not revs:
+        return []
+    vendor = db.get(Vendor, quotation.vendor_id)
+    rev_ids = [r.id for r in revs]
+    item_rows = db.execute(
+        select(QuotationItem, RFQItem)
+        .join(RFQItem, RFQItem.id == QuotationItem.rfq_item_id)
+        .where(QuotationItem.revision_id.in_(rev_ids))
+        .order_by(RFQItem.line_order, RFQItem.id)
+    ).all()
+    items_by_rev: dict[UUID, list[dict]] = {r.id: [] for r in revs}
+    for q_item, rfq_item in item_rows:
+        items_by_rev[q_item.revision_id].append(
+            {
+                "rfq_item_id": rfq_item.id,
+                "description": rfq_item.description,
+                "quantity": rfq_item.quantity,
+                "unit": rfq_item.unit,
+                "unit_price": q_item.unit_price,
+                "line_total": q_item.line_total,
+            }
+        )
+    return [
+        {
+            "id": quotation.id,
+            "rfq_id": quotation.rfq_id,
+            "vendor_id": quotation.vendor_id,
+            "vendor_code": vendor.vendor_code,
+            "vendor_name": vendor.name,
+            "revision_no": rev.revision_no,
+            "delivery_days": rev.delivery_days,
+            "notes": rev.notes,
+            "total_amount": rev.total_amount,
+            "submitted_at": rev.submitted_at,
+            "items": items_by_rev[rev.id],
+        }
+        for rev in revs
+    ]
+
+
 def list_quotations_for_rfq(db: Session, rfq_id: UUID) -> list[Quotation]:
     stmt = (
         select(Quotation)
