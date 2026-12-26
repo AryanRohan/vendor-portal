@@ -947,6 +947,10 @@ export function AuditView() {
             <option value="vendor.bank_change_approved">vendor.bank_change_approved</option>
             <option value="vendor.bank_change_rejected">vendor.bank_change_rejected</option>
             <option value="vendor.document_uploaded">vendor.document_uploaded</option>
+            <option value="rfq.created">rfq.created</option>
+            <option value="rfq.updated">rfq.updated</option>
+            <option value="rfq.published">rfq.published</option>
+            <option value="rfq.cancelled">rfq.cancelled</option>
             <option value="user.locked">user.locked</option>
             <option value="user.unlocked">user.unlocked</option>
             <option value="auth.refresh_reuse_detected">auth.refresh_reuse_detected</option>

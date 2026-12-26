@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -9,7 +10,10 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
+    Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -20,6 +24,7 @@ VENDOR_STATUSES = ("draft", "submitted", "under_review", "approved", "rejected",
 ONBOARDING_STEPS = ("company", "contacts", "tax", "bank", "documents")
 BANK_STATUSES = ("pending", "active", "superseded", "rejected")
 DOC_TYPES = ("tax_certificate", "business_license", "bank_letter", "insurance", "other")
+RFQ_STATUSES = ("draft", "open", "cancelled")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -230,3 +235,44 @@ class AuditLog(Base):
     entity_id: Mapped[UUID] = mapped_column(index=True)
     old_value: Mapped[dict | None] = mapped_column(JSONB)
     new_value: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class RFQ(Base):
+    __tablename__ = "rfqs"
+    __table_args__ = (CheckConstraint(_in("status", RFQ_STATUSES), name="rfq_status"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_code: Mapped[str] = mapped_column(String(24), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    deadline: Mapped[datetime] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft", index=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    published_at: Mapped[datetime | None]
+    cancelled_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class RFQItem(Base):
+    __tablename__ = "rfq_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="rfq_item_quantity_positive"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_id: Mapped[UUID] = mapped_column(ForeignKey("rfqs.id", ondelete="CASCADE"), index=True)
+    line_order: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(300))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    unit: Mapped[str] = mapped_column(String(32))
+
+
+class RFQInvitation(Base):
+    __tablename__ = "rfq_invitations"
+    __table_args__ = (UniqueConstraint("rfq_id", "vendor_id", name="uq_rfq_invitation_vendor"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_id: Mapped[UUID] = mapped_column(ForeignKey("rfqs.id", ondelete="CASCADE"), index=True)
+    vendor_id: Mapped[UUID] = mapped_column(ForeignKey("vendors.id"), index=True)
+    invited_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    invited_at: Mapped[datetime] = mapped_column(server_default=func.now())

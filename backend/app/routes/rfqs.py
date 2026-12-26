@@ -1,0 +1,86 @@
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.db import get_db
+from app.deps import require
+from app.models import User
+from app.repositories import rfqs as repo
+from app.schemas import (
+    RFQCancelIn,
+    RFQCreateIn,
+    RFQDetailOut,
+    RFQOut,
+    RFQPatchIn,
+    RFQStatus,
+    RFQSummaryOut,
+)
+from app.services import rfqs
+
+router = APIRouter(prefix="/rfqs", tags=["rfqs"])
+procurement_only = require("procurement")
+internal = require("admin", "procurement", "finance")
+viewers = require("admin", "procurement", "finance", "vendor")
+
+
+@router.get("", response_model=list[RFQOut])
+def list_(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    status: RFQStatus | None = None,
+    q: str | None = None,
+    sort: Literal["deadline", "-deadline", "title", "-title", "updated_at", "-updated_at"] = "-updated_at",
+    user: User = Depends(viewers),
+    db: Session = Depends(get_db),
+):
+    return rfqs.list_rfqs_out(db, user, limit=limit, offset=offset, status=status, q=q, sort=sort)
+
+
+@router.get("/summary", response_model=RFQSummaryOut)
+def summary(_: User = Depends(internal), db: Session = Depends(get_db)):
+    return repo.rfq_summary(db)
+
+
+@router.post("", response_model=RFQDetailOut, status_code=201)
+def create(
+    body: RFQCreateIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.create_rfq(db, user, body.model_dump())
+
+
+@router.get("/{rfq_id}", response_model=RFQDetailOut)
+def get(rfq_id: UUID, user: User = Depends(viewers), db: Session = Depends(get_db)):
+    return rfqs.get_rfq_detail(db, user, rfq_id)
+
+
+@router.patch("/{rfq_id}", response_model=RFQDetailOut)
+def patch(
+    rfq_id: UUID,
+    body: RFQPatchIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.update_rfq(db, user, rfq_id, body.model_dump(exclude_unset=True))
+
+
+@router.post("/{rfq_id}/publish", response_model=RFQDetailOut)
+def publish(
+    rfq_id: UUID,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.publish_rfq(db, user, rfq_id)
+
+
+@router.post("/{rfq_id}/cancel", response_model=RFQDetailOut)
+def cancel(
+    rfq_id: UUID,
+    body: RFQCancelIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return rfqs.cancel_rfq(db, user, rfq_id, body.reason)

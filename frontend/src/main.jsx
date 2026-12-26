@@ -7,6 +7,7 @@ import {
   IconBuilding,
   IconEye,
   IconEyeOff,
+  IconFileText,
   IconHistory,
   IconLogout,
   IconSettings,
@@ -21,6 +22,7 @@ import {
   VendorsView,
 } from './InternalViews.jsx'
 import VendorOnboarding, { fmtTime } from './VendorOnboarding.jsx'
+import RfqsView from './RfqsView.jsx'
 import './style.css'
 
 function initials(name = '') {
@@ -397,6 +399,7 @@ function App() {
     onboarding: me.vendor_status === 'approved' ? 'Company profile' : 'Vendor onboarding',
     vendors: 'Vendors',
     bank_approvals: 'Bank approvals',
+    rfqs: 'RFQs',
     users: 'Users',
     audit: 'Audit log',
     settings: 'Settings',
@@ -413,14 +416,24 @@ function App() {
 
         <div className="nav-section">Workspace</div>
         {isVendor ? (
-          <button
-            type="button"
-            className={`nav-item ${page === 'onboarding' ? 'active' : ''}`}
-            onClick={() => setPage('onboarding')}
-          >
-            <span className="nav-icon"><IconBuilding /></span>
-            <span>{me.vendor_status === 'approved' ? 'Company profile' : 'Onboarding'}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className={`nav-item ${page === 'onboarding' ? 'active' : ''}`}
+              onClick={() => setPage('onboarding')}
+            >
+              <span className="nav-icon"><IconBuilding /></span>
+              <span>{me.vendor_status === 'approved' ? 'Company profile' : 'Onboarding'}</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${page === 'rfqs' ? 'active' : ''}`}
+              onClick={() => setPage('rfqs')}
+            >
+              <span className="nav-icon"><IconFileText /></span>
+              <span>RFQs</span>
+            </button>
+          </>
         ) : (
           <>
             <button
@@ -439,6 +452,14 @@ function App() {
               <span className="nav-icon"><IconBank /></span>
               <span>Bank approvals</span>
               {pendingBanks > 0 && <span className="nav-count">{pendingBanks}</span>}
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${page === 'rfqs' ? 'active' : ''}`}
+              onClick={() => setPage('rfqs')}
+            >
+              <span className="nav-icon"><IconFileText /></span>
+              <span>RFQs</span>
             </button>
           </>
         )}
@@ -516,6 +537,7 @@ function App() {
           {page === 'bank_approvals' && !isVendor && (
             <BankApprovalsView me={me} onSummaryChanged={() => refreshCounts(me.role)} />
           )}
+          {page === 'rfqs' && <RfqsView me={me} />}
           {page === 'users' && isAdmin && <UsersView currentUserId={me.id} />}
           {page === 'audit' && isAdmin && <AuditView />}
           {page === 'settings' && isAdmin && <SettingsView />}
