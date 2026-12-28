@@ -1003,6 +1003,8 @@ export function AuditView() {
             <option value="po.approved">po.approved</option>
             <option value="po.rejected">po.rejected</option>
             <option value="po.issued">po.issued</option>
+            <option value="po.revised">po.revised</option>
+            <option value="po.acknowledged">po.acknowledged</option>
             <option value="po.cancelled">po.cancelled</option>
             <option value="quotation.submitted">quotation.submitted</option>
             <option value="user.locked">user.locked</option>

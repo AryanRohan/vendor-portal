@@ -14,6 +14,7 @@ from app.schemas import (
     PODetailOut,
     POOut,
     PORejectIn,
+    POReviseIn,
     POStatus,
     POSummaryOut,
 )
@@ -22,6 +23,7 @@ from app.services import purchase_orders
 router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
 procurement_only = require("procurement")
 finance_only = require("finance")
+vendor_only = require("vendor")
 internal = require("admin", "procurement", "finance")
 viewers = require("admin", "procurement", "finance", "vendor")
 
@@ -95,3 +97,22 @@ def cancel(
     db: Session = Depends(get_db),
 ):
     return purchase_orders.cancel_po(db, user, po_id, body.reason)
+
+
+@router.post("/{po_id}/revise", response_model=PODetailOut)
+def revise(
+    po_id: UUID,
+    body: POReviseIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.revise_po(db, user, po_id, body.model_dump())
+
+
+@router.post("/{po_id}/acknowledge", response_model=PODetailOut)
+def acknowledge(
+    po_id: UUID,
+    user: User = Depends(vendor_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.acknowledge_po(db, user, po_id)

@@ -90,6 +90,8 @@ def _row_to_dict(po: PurchaseOrder, rfq_code: str, rfq_title: str, vendor_code: 
         "issued_by": po.issued_by,
         "cancelled_at": po.cancelled_at,
         "cancel_reason": po.cancel_reason,
+        "acknowledged_at": po.acknowledged_at,
+        "acknowledged_version_no": po.acknowledged_version_no,
         "created_at": po.created_at,
         "updated_at": po.updated_at,
     }
@@ -189,13 +191,23 @@ def list_versions_with_items(db: Session, po_id: UUID) -> list[dict]:
             "version_no": v.version_no,
             "delivery_days": v.delivery_days,
             "notes": v.notes,
+            "change_reason": v.change_reason,
             "total_amount": v.total_amount,
             "created_by": v.created_by,
+            "acknowledged_by": v.acknowledged_by,
+            "acknowledged_at": v.acknowledged_at,
             "created_at": v.created_at,
             "items": by_ver[v.id],
         }
         for v in versions
     ]
+
+
+def get_version_model(db: Session, po_id: UUID, version_no: int, lock: bool = False) -> POVersion | None:
+    stmt = select(POVersion).where(POVersion.po_id == po_id, POVersion.version_no == version_no)
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt)
 
 
 def po_refs_by_rfq_ids(db: Session, rfq_ids: list[UUID]) -> dict[UUID, tuple[UUID, str]]:

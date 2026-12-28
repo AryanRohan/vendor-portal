@@ -354,6 +354,8 @@ class PurchaseOrder(Base):
     issued_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
     cancelled_at: Mapped[datetime | None]
     cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    acknowledged_at: Mapped[datetime | None]
+    acknowledged_version_no: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -372,8 +374,11 @@ class POVersion(Base):
     version_no: Mapped[int] = mapped_column(Integer)
     delivery_days: Mapped[int] = mapped_column(Integer)
     notes: Mapped[str | None] = mapped_column(Text)
+    change_reason: Mapped[str | None] = mapped_column(String(500))
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    acknowledged_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    acknowledged_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

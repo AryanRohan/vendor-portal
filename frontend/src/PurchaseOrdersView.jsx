@@ -54,6 +54,229 @@ function fmtMoney(value) {
   return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+function PoItemsTable({ items, totalAmount }) {
+  if (!items?.length) return <div className="empty-state">No line items recorded</div>
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Description</th>
+            <th>Quantity</th>
+            <th>Unit</th>
+            <th style={{ textAlign: 'right' }}>Unit price</th>
+            <th style={{ textAlign: 'right' }}>Line total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it, idx) => (
+            <tr key={it.id || idx}>
+              <td className="mono muted">{it.line_order}</td>
+              <td style={{ fontWeight: 500 }}>{it.description}</td>
+              <td className="mono">{it.quantity}</td>
+              <td className="secondary">{it.unit}</td>
+              <td className="mono" style={{ textAlign: 'right' }}>{fmtMoney(it.unit_price)}</td>
+              <td className="mono" style={{ textAlign: 'right', fontWeight: 500 }}>{fmtMoney(it.line_total)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={5} style={{ textAlign: 'right', fontWeight: 500 }}>Total</td>
+            <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(totalAmount)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  )
+}
+
+function RevisePoForm({ current, onCancel, onSubmit, busy }) {
+  const [deliveryDays, setDeliveryDays] = useState(String(current.delivery_days))
+  const [notes, setNotes] = useState(current.notes || '')
+  const [changeReason, setChangeReason] = useState('')
+  const [items, setItems] = useState(() =>
+    current.items.map((it) => ({
+      rfq_item_id: it.rfq_item_id,
+      description: it.description,
+      quantity: String(it.quantity),
+      unit: it.unit,
+      unit_price: String(it.unit_price),
+    }))
+  )
+
+  function updateItem(idx, key, val) {
+    setItems((prev) => prev.map((row, i) => (i === idx ? { ...row, [key]: val } : row)))
+  }
+
+  function addItem() {
+    setItems((prev) => [...prev, { rfq_item_id: null, description: '', quantity: '1', unit: 'pcs', unit_price: '0.00' }])
+  }
+
+  function removeItem(idx) {
+    setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev))
+  }
+
+  const previewTotal = items.reduce((sum, it) => {
+    const q = Number(it.quantity)
+    const p = Number(it.unit_price)
+    if (!Number.isFinite(q) || !Number.isFinite(p) || q < 0 || p < 0) return sum
+    return sum + q * p
+  }, 0)
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    onSubmit({
+      delivery_days: Number(deliveryDays),
+      notes: notes.trim() || null,
+      change_reason: changeReason.trim(),
+      items: items.map((it) => ({
+        rfq_item_id: it.rfq_item_id || null,
+        description: it.description.trim(),
+        quantity: Number(it.quantity).toFixed(2),
+        unit: it.unit.trim(),
+        unit_price: Number(it.unit_price).toFixed(2),
+      })),
+    })
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="card">
+      <div className="card-head">
+        <div>
+          <h2>Revise purchase order (creates v{current.version_no + 1})</h2>
+          <p>Previous version v{current.version_no} stays preserved. Vendor acknowledgement resets.</p>
+        </div>
+        <button type="button" className="btn btn-sm" onClick={addItem}>Add item</button>
+      </div>
+
+      <div className="table-wrap" style={{ marginBottom: '16px' }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th style={{ width: '100px' }}>Quantity</th>
+              <th style={{ width: '80px' }}>Unit</th>
+              <th style={{ width: '130px' }}>Unit price</th>
+              <th style={{ width: '120px', textAlign: 'right' }}>Line total</th>
+              <th style={{ width: '72px' }}></th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it, idx) => {
+              const lineTotal = Number(it.quantity) * Number(it.unit_price)
+              return (
+                <tr key={idx}>
+                  <td>
+                    <input
+                      type="text"
+                      required
+                      value={it.description}
+                      onChange={(e) => updateItem(idx, 'description', e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      required
+                      min="0.01"
+                      step="0.01"
+                      value={it.quantity}
+                      onChange={(e) => updateItem(idx, 'quantity', e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="text"
+                      required
+                      value={it.unit}
+                      onChange={(e) => updateItem(idx, 'unit', e.target.value)}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      step="0.01"
+                      value={it.unit_price}
+                      onChange={(e) => updateItem(idx, 'unit_price', e.target.value)}
+                    />
+                  </td>
+                  <td className="mono secondary" style={{ textAlign: 'right' }}>
+                    {Number.isFinite(lineTotal) ? fmtMoney(lineTotal) : '—'}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={items.length === 1}
+                      onClick={() => removeItem(idx)}
+                    >
+                      Remove
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colSpan={4} style={{ textAlign: 'right', fontWeight: 500 }}>Revised total</td>
+              <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(previewTotal)}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div className="form-grid-2">
+        <label className="field">
+          <span className="field-label">Delivery lead time (days)</span>
+          <input
+            type="number"
+            required
+            min="1"
+            max="3650"
+            step="1"
+            value={deliveryDays}
+            onChange={(e) => setDeliveryDays(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="field-label">Notes (optional)</span>
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Delivery instructions or terms"
+          />
+        </label>
+      </div>
+
+      <label className="field">
+        <span className="field-label">Reason for change (required)</span>
+        <textarea
+          required
+          value={changeReason}
+          onChange={(e) => setChangeReason(e.target.value)}
+          placeholder="Explain what changed from the previous version"
+        />
+      </label>
+
+      <div className="action-bar" style={{ marginTop: 0 }}>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? 'Creating revision' : `Create revision v${current.version_no + 1}`}
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
 function PoDetailPanel({ poId, me, onBack, onChanged }) {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -61,6 +284,8 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
   const [notice, setNotice] = useState('')
   const [note, setNote] = useState('')
   const [cancelReason, setCancelReason] = useState('')
+  const [revising, setRevising] = useState(false)
+  const [openVer, setOpenVer] = useState(null)
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -86,10 +311,12 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
       setDetail(updated)
       setNote('')
       setCancelReason('')
-      setNotice(successMsg)
+      setNotice(typeof successMsg === 'function' ? successMsg(updated) : successMsg)
       if (onChanged) await onChanged()
+      return updated
     } catch (e) {
       setError(e.message)
+      return null
     } finally {
       setBusy(false)
     }
@@ -151,6 +378,13 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
               </div>
             )}
 
+            {po.status === 'acknowledged' && (
+              <div className="notice success">
+                <strong>Acknowledged</strong> version <span className="mono">v{po.acknowledged_version_no || po.current_version_no}</span>
+                {po.acknowledged_at ? ` on ${fmtTime(po.acknowledged_at)}` : ''}.
+              </div>
+            )}
+
             {!isVendor && po.status === 'draft' && requiresApproval && (
               <div className="notice warn">
                 Above the approval threshold (<span className="mono">{fmtMoney(threshold)}</span>) — finance approval is required before issuing this order.
@@ -173,6 +407,12 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
                   <dd className="num">{current.delivery_days} day{current.delivery_days === 1 ? '' : 's'}</dd>
                 </>
               )}
+              {current?.change_reason && (
+                <>
+                  <dt>Last change reason</dt>
+                  <dd>{current.change_reason}</dd>
+                </>
+              )}
               {current?.notes && (
                 <>
                   <dt>Notes</dt>
@@ -188,6 +428,19 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
                 </>
               )}
             </dl>
+
+            {isVendor && po.status === 'issued' && (
+              <div className="action-bar">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() => runAction(`/purchase-orders/${po.id}/acknowledge`, undefined, `Acknowledged version v${po.current_version_no}`)}
+                >
+                  Acknowledge order (v{po.current_version_no})
+                </button>
+              </div>
+            )}
 
             {isProc && po.status === 'draft' && (
               <div className="action-bar">
@@ -222,6 +475,19 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
                   onClick={() => runAction(`/purchase-orders/${po.id}/issue`, undefined, 'Purchase order issued to vendor')}
                 >
                   Issue order
+                </button>
+              </div>
+            )}
+
+            {isProc && ['issued', 'acknowledged'].includes(po.status) && !revising && (
+              <div className="action-bar">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => { setRevising(true); setError(''); setNotice('') }}
+                >
+                  Revise order
                 </button>
               </div>
             )}
@@ -300,50 +566,33 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
             )}
           </div>
 
+          {revising && isProc && ['issued', 'acknowledged'].includes(po.status) && current && (
+            <RevisePoForm
+              current={current}
+              busy={busy}
+              onCancel={() => setRevising(false)}
+              onSubmit={async (payload) => {
+                const updated = await runAction(
+                  `/purchase-orders/${po.id}/revise`,
+                  payload,
+                  (res) =>
+                    res.po.status === 'draft'
+                      ? `Created v${res.po.current_version_no}. Moved to draft because the revised total exceeds the approval threshold.`
+                      : `Created v${res.po.current_version_no} and re-issued. Vendor must acknowledge again.`
+                )
+                if (updated) setRevising(false)
+              }}
+            />
+          )}
+
           <div className="card">
             <div className="card-head">
               <div>
                 <h2>Order items</h2>
-                <p>Snapshot from winning quotation (v{po.current_version_no})</p>
+                <p>Current version v{po.current_version_no}</p>
               </div>
             </div>
-
-            {!current?.items?.length ? (
-              <div className="empty-state">No line items recorded</div>
-            ) : (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>#</th>
-                      <th>Description</th>
-                      <th>Quantity</th>
-                      <th>Unit</th>
-                      <th style={{ textAlign: 'right' }}>Unit price</th>
-                      <th style={{ textAlign: 'right' }}>Line total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {current.items.map((it) => (
-                      <tr key={it.id}>
-                        <td className="mono muted">{it.line_order}</td>
-                        <td style={{ fontWeight: 500 }}>{it.description}</td>
-                        <td className="mono">{it.quantity}</td>
-                        <td className="secondary">{it.unit}</td>
-                        <td className="mono" style={{ textAlign: 'right' }}>{fmtMoney(it.unit_price)}</td>
-                        <td className="mono" style={{ textAlign: 'right', fontWeight: 500 }}>{fmtMoney(it.line_total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td colSpan={5} style={{ textAlign: 'right', fontWeight: 500 }}>Total</td>
-                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>{fmtMoney(current.total_amount)}</td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            )}
+            <PoItemsTable items={current?.items} totalAmount={current?.total_amount ?? po.total_amount} />
           </div>
         </div>
 
@@ -399,22 +648,48 @@ function PoDetailPanel({ poId, me, onBack, onChanged }) {
               </div>
             </div>
             <ul className="timeline">
-              {versions.map((v) => (
-                <li key={v.id}>
-                  <div className="timeline-head">
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span className="mono" style={{ fontWeight: 600 }}>v{v.version_no}</span>
-                        {v.version_no === po.current_version_no && <span className="tag">Current</span>}
-                        <span className="mono">{fmtMoney(v.total_amount)}</span>
+              {versions.map((v) => {
+                const isOpen = openVer === v.version_no
+                return (
+                  <li key={v.id}>
+                    <div className="timeline-head" style={{ alignItems: 'center' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontWeight: 600 }}>v{v.version_no}</span>
+                          {v.version_no === po.current_version_no && <span className="tag">Current</span>}
+                          {v.acknowledged_at && <span className="tag">Acknowledged</span>}
+                          <span className="mono">{fmtMoney(v.total_amount)}</span>
+                        </div>
+                        <div className="num muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                          {v.delivery_days}d delivery · {fmtTime(v.created_at)}
+                        </div>
+                        {v.acknowledged_at && (
+                          <div className="num muted" style={{ fontSize: '12px' }}>
+                            Accepted {fmtTime(v.acknowledged_at)}
+                          </div>
+                        )}
                       </div>
-                      <div className="num muted" style={{ fontSize: '12px', marginTop: '2px' }}>
-                        {v.delivery_days}d delivery · {fmtTime(v.created_at)}
-                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setOpenVer(isOpen ? null : v.version_no)}
+                      >
+                        {isOpen ? 'Hide' : 'Items'}
+                      </button>
                     </div>
-                  </div>
-                </li>
-              ))}
+                    {v.change_reason && (
+                      <p className="secondary" style={{ fontSize: '13px', margin: '6px 0 0' }}>
+                        {v.change_reason}
+                      </p>
+                    )}
+                    {isOpen && (
+                      <div style={{ marginTop: '10px' }}>
+                        <PoItemsTable items={v.items} totalAmount={v.total_amount} />
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           </div>
         </div>

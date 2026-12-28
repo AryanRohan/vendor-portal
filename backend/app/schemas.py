@@ -488,8 +488,11 @@ class POVersionOut(Out):
     version_no: int
     delivery_days: int
     notes: str | None
+    change_reason: str | None = None
     total_amount: Decimal
     created_by: UUID | None
+    acknowledged_by: UUID | None = None
+    acknowledged_at: datetime | None = None
     created_at: datetime
     items: list[POItemOut] = Field(default_factory=list)
 
@@ -512,6 +515,8 @@ class POOut(BaseModel):
     issued_by: UUID | None = None
     cancelled_at: datetime | None = None
     cancel_reason: str | None = None
+    acknowledged_at: datetime | None = None
+    acknowledged_version_no: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -541,6 +546,21 @@ class PORejectIn(BaseModel):
 
 class POCancelIn(BaseModel):
     reason: Text = Field(max_length=500)
+
+
+class POReviseItemIn(BaseModel):
+    rfq_item_id: UUID | None = None
+    description: Text = Field(max_length=300)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    unit: Text = Field(max_length=32)
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class POReviseIn(BaseModel):
+    delivery_days: int = Field(gt=0, le=3650)
+    notes: str | None = Field(None, max_length=2000)
+    change_reason: Text = Field(max_length=500)
+    items: list[POReviseItemIn] = Field(min_length=1)
 
 
 class PODetailOut(BaseModel):
