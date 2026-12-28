@@ -41,16 +41,27 @@ function PoStatus({ status }) {
   )
 }
 
+function approvalDotClass(decision) {
+  if (decision === 'approved') return 'active'
+  if (decision === 'pending') return 'warn'
+  if (decision === 'rejected') return 'revoked'
+  return ''
+}
+
 function fmtMoney(value) {
   const num = Number(value)
   if (!Number.isFinite(num)) return '0.00'
   return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-function PoDetailPanel({ poId, onBack }) {
+function PoDetailPanel({ poId, me, onBack, onChanged }) {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [note, setNote] = useState('')
+  const [cancelReason, setCancelReason] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -66,6 +77,24 @@ function PoDetailPanel({ poId, onBack }) {
 
   useEffect(() => { load() }, [load])
 
+  async function runAction(path, body, successMsg) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api(path, { method: 'POST', body })
+      setDetail(updated)
+      setNote('')
+      setCancelReason('')
+      setNotice(successMsg)
+      if (onChanged) await onChanged()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (loading) return <div className="empty-state">Loading purchase order</div>
   if (!detail) {
     return (
@@ -80,8 +109,15 @@ function PoDetailPanel({ poId, onBack }) {
     )
   }
 
-  const { po, versions } = detail
+  const { po, versions, approvals, requires_approval: requiresApproval, approval_threshold: threshold } = detail
   const current = versions.find((v) => v.version_no === po.current_version_no) || versions[0]
+  const isProc = me.role === 'procurement'
+  const isFinance = me.role === 'finance'
+  const isVendor = me.role === 'vendor'
+  const pendingApproval = approvals?.find((a) => a.decision === 'pending')
+  const isSelf = pendingApproval
+    ? po.created_by === me.id || pendingApproval.requested_by === me.id
+    : po.created_by === me.id
 
   return (
     <div className="enter">
@@ -94,6 +130,7 @@ function PoDetailPanel({ poId, onBack }) {
       </div>
 
       {error && <div role="alert" className="notice error">{error}</div>}
+      {notice && <div role="status" className="notice success">{notice}</div>}
 
       <div className="split-grid">
         <div>
@@ -107,6 +144,18 @@ function PoDetailPanel({ poId, onBack }) {
                 {fmtMoney(po.total_amount)}
               </div>
             </div>
+
+            {po.cancel_reason && (
+              <div className="notice error">
+                <strong>Cancelled:</strong> {po.cancel_reason}
+              </div>
+            )}
+
+            {!isVendor && po.status === 'draft' && requiresApproval && (
+              <div className="notice warn">
+                Above the approval threshold (<span className="mono">{fmtMoney(threshold)}</span>) — finance approval is required before issuing this order.
+              </div>
+            )}
 
             <dl className="kv-list">
               <dt>Vendor</dt>
@@ -132,7 +181,123 @@ function PoDetailPanel({ poId, onBack }) {
               )}
               <dt>Created</dt>
               <dd className="num">{fmtTime(po.created_at)}</dd>
+              {po.issued_at && (
+                <>
+                  <dt>Issued</dt>
+                  <dd className="num">{fmtTime(po.issued_at)}</dd>
+                </>
+              )}
             </dl>
+
+            {isProc && po.status === 'draft' && (
+              <div className="action-bar">
+                {requiresApproval ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => runAction(`/purchase-orders/${po.id}/submit-approval`, undefined, 'Submitted for finance approval')}
+                  >
+                    Submit for approval
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={() => runAction(`/purchase-orders/${po.id}/issue`, undefined, 'Purchase order issued to vendor')}
+                  >
+                    Issue order
+                  </button>
+                )}
+              </div>
+            )}
+
+            {isProc && po.status === 'approved' && (
+              <div className="action-bar">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={() => runAction(`/purchase-orders/${po.id}/issue`, undefined, 'Purchase order issued to vendor')}
+                >
+                  Issue order
+                </button>
+              </div>
+            )}
+
+            {isFinance && po.status === 'pending_approval' && (
+              <div style={{ marginTop: '20px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
+                {isSelf ? (
+                  <div className="notice warn" style={{ marginBottom: 0 }}>
+                    You created or submitted this order, so another finance approver must review it.
+                  </div>
+                ) : (
+                  <>
+                    <label className="field">
+                      <span className="field-label">Approval note or rejection reason</span>
+                      <textarea
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Optional to approve, required to reject"
+                      />
+                    </label>
+                    <div className="action-bar" style={{ marginTop: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() => runAction(`/purchase-orders/${po.id}/approve`, { note: note.trim() || null }, 'Purchase order approved')}
+                      >
+                        Approve order
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        disabled={busy}
+                        onClick={() => {
+                          if (!note.trim()) {
+                            setError('Enter a reason before rejecting this purchase order')
+                            return
+                          }
+                          runAction(`/purchase-orders/${po.id}/reject`, { reason: note.trim() }, 'Purchase order returned to draft')
+                        }}
+                      >
+                        Reject to draft
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {isProc && ['draft', 'pending_approval', 'approved'].includes(po.status) && (
+              <div style={{ marginTop: '20px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
+                <label className="field">
+                  <span className="field-label">Cancel reason</span>
+                  <input
+                    type="text"
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    placeholder="Required to cancel this order"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!cancelReason.trim()) {
+                      setError('Enter a reason before cancelling this purchase order')
+                      return
+                    }
+                    runAction(`/purchase-orders/${po.id}/cancel`, { reason: cancelReason.trim() }, 'Purchase order cancelled')
+                  }}
+                >
+                  Cancel order
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="card">
@@ -182,31 +347,76 @@ function PoDetailPanel({ poId, onBack }) {
           </div>
         </div>
 
-        <div className="card">
-          <div className="card-head">
-            <div>
-              <h2>Versions</h2>
-              <p>{versions.length} version{versions.length === 1 ? '' : 's'}</p>
+        <div>
+          {!isVendor && (
+            <div className="card">
+              <div className="card-head">
+                <div>
+                  <h2>Approvals</h2>
+                  <p>Threshold {fmtMoney(threshold)}</p>
+                </div>
+              </div>
+              {!approvals?.length ? (
+                <div className="empty-state">No approval requests yet</div>
+              ) : (
+                <ul className="timeline">
+                  {approvals.map((a) => (
+                    <li key={a.id}>
+                      <div className="timeline-head">
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span className="status-text">
+                              <span className={`status-dot ${approvalDotClass(a.decision)}`} />
+                              <span style={{ textTransform: 'capitalize', fontWeight: 500 }}>{a.decision}</span>
+                            </span>
+                            <span className="mono muted" style={{ fontSize: '12px' }}>v{a.version_no}</span>
+                          </div>
+                          <div className="muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                            Requested by {a.requested_by_name || 'User'} · {fmtTime(a.requested_at)}
+                          </div>
+                          {a.decided_at && (
+                            <div className="muted" style={{ fontSize: '12px' }}>
+                              Reviewed by {a.decided_by_name || 'User'} · {fmtTime(a.decided_at)}
+                            </div>
+                          )}
+                          {a.note && (
+                            <p className="secondary" style={{ fontSize: '13px', margin: '6px 0 0' }}>{a.note}</p>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-          </div>
-          <ul className="timeline">
-            {versions.map((v) => (
-              <li key={v.id}>
-                <div className="timeline-head">
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="mono" style={{ fontWeight: 600 }}>v{v.version_no}</span>
-                      {v.version_no === po.current_version_no && <span className="tag">Current</span>}
-                      <span className="mono">{fmtMoney(v.total_amount)}</span>
-                    </div>
-                    <div className="num muted" style={{ fontSize: '12px', marginTop: '2px' }}>
-                      {v.delivery_days}d delivery · {fmtTime(v.created_at)}
+          )}
+
+          <div className="card">
+            <div className="card-head">
+              <div>
+                <h2>Versions</h2>
+                <p>{versions.length} version{versions.length === 1 ? '' : 's'}</p>
+              </div>
+            </div>
+            <ul className="timeline">
+              {versions.map((v) => (
+                <li key={v.id}>
+                  <div className="timeline-head">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span className="mono" style={{ fontWeight: 600 }}>v{v.version_no}</span>
+                        {v.version_no === po.current_version_no && <span className="tag">Current</span>}
+                        <span className="mono">{fmtMoney(v.total_amount)}</span>
+                      </div>
+                      <div className="num muted" style={{ fontSize: '12px', marginTop: '2px' }}>
+                        {v.delivery_days}d delivery · {fmtTime(v.created_at)}
+                      </div>
                     </div>
                   </div>
-                </div>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </div>
     </div>
@@ -255,11 +465,13 @@ export default function PurchaseOrdersView({ me, initialPoId, onClearInitialPo }
     return (
       <PoDetailPanel
         poId={selectedId}
+        me={me}
         onBack={() => {
           setSelectedId(null)
           onClearInitialPo?.()
           load()
         }}
+        onChanged={load}
       />
     )
   }
@@ -278,9 +490,9 @@ export default function PurchaseOrdersView({ me, initialPoId, onClearInitialPo }
             <div className="stat-meta">{summary.by_status.cancelled || 0} cancelled</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Draft</div>
-            <div className="stat-value">{summary.by_status.draft || 0}</div>
-            <div className="stat-meta">Created from awarded RFQs</div>
+            <div className="stat-label">Pending approval</div>
+            <div className="stat-value">{summary.by_status.pending_approval || 0}</div>
+            <div className="stat-meta">{summary.by_status.draft || 0} draft · {summary.by_status.approved || 0} approved</div>
           </div>
           <div className="stat-card">
             <div className="stat-label">Issued</div>

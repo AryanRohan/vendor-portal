@@ -21,6 +21,7 @@ _INT_LIMITS = {
     "rfq_weight_price": (0, 100),
     "rfq_weight_delivery": (0, 100),
     "rfq_weight_rating": (0, 100),
+    "po_approval_threshold": (0, 1_000_000_000),
 }
 
 

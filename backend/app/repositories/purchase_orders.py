@@ -6,10 +6,10 @@ internal-approval orders). Any other PO returns the exact same 404 as missing.
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.errors import AppError
-from app.models import POItem, POVersion, PurchaseOrder, RFQ, User, Vendor
+from app.models import Approval, POItem, POVersion, PurchaseOrder, RFQ, User, Vendor
 
 _VENDOR_VISIBLE_STATUSES = ("issued", "acknowledged", "cancelled")
 
@@ -86,9 +86,59 @@ def _row_to_dict(po: PurchaseOrder, rfq_code: str, rfq_title: str, vendor_code: 
         "current_version_no": po.current_version_no,
         "total_amount": po.total_amount,
         "created_by": po.created_by,
+        "issued_at": po.issued_at,
+        "issued_by": po.issued_by,
+        "cancelled_at": po.cancelled_at,
+        "cancel_reason": po.cancel_reason,
         "created_at": po.created_at,
         "updated_at": po.updated_at,
     }
+
+
+def get_po_model(db: Session, user: User, po_id: UUID, lock: bool = False) -> PurchaseOrder:
+    stmt = scoped_pos(select(PurchaseOrder).where(PurchaseOrder.id == po_id), user)
+    if lock:
+        stmt = stmt.with_for_update()
+    po = db.scalar(stmt)
+    if po is None:
+        raise AppError(404, "not_found", "Purchase order not found")
+    return po
+
+
+def get_pending_approval(db: Session, po_id: UUID, lock: bool = False) -> Approval | None:
+    stmt = select(Approval).where(Approval.po_id == po_id, Approval.decision == "pending")
+    if lock:
+        stmt = stmt.with_for_update()
+    return db.scalar(stmt)
+
+
+def list_approvals(db: Session, po_id: UUID) -> list[dict]:
+    req_user = aliased(User)
+    dec_user = aliased(User)
+    rows = db.execute(
+        select(Approval, req_user.name, dec_user.name)
+        .outerjoin(req_user, req_user.id == Approval.requested_by)
+        .outerjoin(dec_user, dec_user.id == Approval.decided_by)
+        .where(Approval.po_id == po_id)
+        .order_by(Approval.requested_at.desc(), Approval.id.desc())
+    ).all()
+    return [
+        {
+            "id": a.id,
+            "po_id": a.po_id,
+            "version_no": a.version_no,
+            "requested_by": a.requested_by,
+            "requested_by_name": req_name,
+            "decided_by": a.decided_by,
+            "decided_by_name": dec_name,
+            "decision": a.decision,
+            "note": a.note,
+            "threshold_amount": a.threshold_amount,
+            "requested_at": a.requested_at,
+            "decided_at": a.decided_at,
+        }
+        for a, req_name, dec_name in rows
+    ]
 
 
 def get_po_row(db: Session, user: User, po_id: UUID, lock: bool = False) -> dict:

@@ -508,13 +508,47 @@ class POOut(BaseModel):
     current_version_no: int
     total_amount: Decimal
     created_by: UUID | None
+    issued_at: datetime | None = None
+    issued_by: UUID | None = None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ApprovalOut(BaseModel):
+    id: UUID
+    po_id: UUID
+    version_no: int
+    requested_by: UUID | None
+    requested_by_name: str | None = None
+    decided_by: UUID | None
+    decided_by_name: str | None = None
+    decision: str
+    note: str | None
+    threshold_amount: Decimal
+    requested_at: datetime
+    decided_at: datetime | None
+
+
+class PODecisionNoteIn(BaseModel):
+    note: str | None = Field(None, max_length=500)
+
+
+class PORejectIn(BaseModel):
+    reason: Text = Field(max_length=500)
+
+
+class POCancelIn(BaseModel):
+    reason: Text = Field(max_length=500)
 
 
 class PODetailOut(BaseModel):
     po: POOut
     versions: list[POVersionOut]
+    approvals: list[ApprovalOut] | None = None
+    requires_approval: bool | None = None
+    approval_threshold: Decimal | None = None
 
 
 class POSummaryOut(BaseModel):

@@ -8,10 +8,20 @@ from app.db import get_db
 from app.deps import require
 from app.models import User
 from app.repositories import purchase_orders as repo
-from app.schemas import PODetailOut, POOut, POStatus, POSummaryOut
+from app.schemas import (
+    POCancelIn,
+    PODecisionNoteIn,
+    PODetailOut,
+    POOut,
+    PORejectIn,
+    POStatus,
+    POSummaryOut,
+)
 from app.services import purchase_orders
 
 router = APIRouter(prefix="/purchase-orders", tags=["purchase-orders"])
+procurement_only = require("procurement")
+finance_only = require("finance")
 internal = require("admin", "procurement", "finance")
 viewers = require("admin", "procurement", "finance", "vendor")
 
@@ -37,3 +47,51 @@ def summary(_: User = Depends(internal), db: Session = Depends(get_db)):
 @router.get("/{po_id}", response_model=PODetailOut)
 def get(po_id: UUID, user: User = Depends(viewers), db: Session = Depends(get_db)):
     return purchase_orders.get_po_detail(db, user, po_id)
+
+
+@router.post("/{po_id}/submit-approval", response_model=PODetailOut)
+def submit_approval(
+    po_id: UUID,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.submit_for_approval(db, user, po_id)
+
+
+@router.post("/{po_id}/approve", response_model=PODetailOut)
+def approve(
+    po_id: UUID,
+    body: PODecisionNoteIn = PODecisionNoteIn(),
+    user: User = Depends(finance_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.approve_po(db, user, po_id, body.note)
+
+
+@router.post("/{po_id}/reject", response_model=PODetailOut)
+def reject(
+    po_id: UUID,
+    body: PORejectIn,
+    user: User = Depends(finance_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.reject_po(db, user, po_id, body.reason)
+
+
+@router.post("/{po_id}/issue", response_model=PODetailOut)
+def issue(
+    po_id: UUID,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.issue_po(db, user, po_id)
+
+
+@router.post("/{po_id}/cancel", response_model=PODetailOut)
+def cancel(
+    po_id: UUID,
+    body: POCancelIn,
+    user: User = Depends(procurement_only),
+    db: Session = Depends(get_db),
+):
+    return purchase_orders.cancel_po(db, user, po_id, body.reason)

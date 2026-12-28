@@ -26,6 +26,7 @@ BANK_STATUSES = ("pending", "active", "superseded", "rejected")
 DOC_TYPES = ("tax_certificate", "business_license", "bank_letter", "insurance", "other")
 RFQ_STATUSES = ("draft", "open", "cancelled", "awarded")
 PO_STATUSES = ("draft", "pending_approval", "approved", "issued", "acknowledged", "cancelled")
+APPROVAL_DECISIONS = ("pending", "approved", "rejected")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -349,6 +350,10 @@ class PurchaseOrder(Base):
     current_version_no: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    issued_at: Mapped[datetime | None]
+    issued_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    cancelled_at: Mapped[datetime | None]
+    cancel_reason: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
 
@@ -389,3 +394,29 @@ class POItem(Base):
     unit: Mapped[str] = mapped_column(String(32))
     unit_price: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (
+        CheckConstraint(_in("decision", APPROVAL_DECISIONS), name="approval_decision"),
+        CheckConstraint("version_no >= 1", name="approval_version_positive"),
+        CheckConstraint("threshold_amount >= 0", name="approval_threshold_non_negative"),
+        Index(
+            "ix_approvals_one_pending",
+            "po_id",
+            unique=True,
+            postgresql_where=text("decision = 'pending'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    po_id: Mapped[UUID] = mapped_column(ForeignKey("purchase_orders.id", ondelete="CASCADE"), index=True)
+    version_no: Mapped[int] = mapped_column(Integer)
+    requested_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    decided_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    decision: Mapped[str] = mapped_column(String(24), default="pending", server_default="pending", index=True)
+    note: Mapped[str | None] = mapped_column(String(500))
+    threshold_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    requested_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    decided_at: Mapped[datetime | None]
