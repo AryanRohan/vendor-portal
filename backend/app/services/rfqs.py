@@ -17,9 +17,11 @@ from app.models import (
     User,
     Vendor,
 )
+from app.repositories import purchase_orders as po_repo
 from app.repositories import rfqs as repo
 from app.repositories import settings as settings_repo
 from app.services import audit
+from app.services import purchase_orders as po_service
 
 _TWO_DP = Decimal("0.01")
 _HUNDRED = Decimal("100")
@@ -63,6 +65,7 @@ def _rfq_to_dict(
     invited_count: int,
     bids_received: int,
     my_submitted: bool | None,
+    po_ref: tuple[UUID, str] | None = None,
 ) -> dict:
     is_vendor = user.role == "vendor"
     return {
@@ -89,6 +92,9 @@ def _rfq_to_dict(
         "bids_received": None if is_vendor else bids_received,
         "bids_sealed": _is_sealed(rfq),
         "my_quotation_submitted": my_submitted if is_vendor else None,
+        # Draft PO references remain hidden from vendors until issued (R12).
+        "purchase_order_id": None if (is_vendor or po_ref is None) else po_ref[0],
+        "purchase_order_code": None if (is_vendor or po_ref is None) else po_ref[1],
     }
 
 
@@ -96,6 +102,7 @@ def list_rfqs_out(db: Session, user: User, **filters) -> list[dict]:
     rows = repo.list_rfqs(db, user, **filters)
     ids = [r.id for r in rows]
     item_counts, inv_counts, bid_counts = repo.counts_for_rfqs(db, ids)
+    po_refs = {} if user.role == "vendor" else po_repo.po_refs_by_rfq_ids(db, ids)
     submitted_ids = repo.vendor_submitted_rfq_ids(db, user.vendor_id, ids) if user.role == "vendor" else set()
     return [
         _rfq_to_dict(
@@ -105,6 +112,7 @@ def list_rfqs_out(db: Session, user: User, **filters) -> list[dict]:
             inv_counts.get(r.id, 0),
             bid_counts.get(r.id, 0),
             r.id in submitted_ids if user.role == "vendor" else None,
+            po_refs.get(r.id),
         )
         for r in rows
     ]
@@ -116,10 +124,19 @@ def get_rfq_detail(db: Session, user: User, rfq_id: UUID) -> dict:
     is_vendor = user.role == "vendor"
     invitations = None if is_vendor else repo.list_invitations(db, rfq.id)
     _, _, bid_counts = repo.counts_for_rfqs(db, [rfq.id])
+    po_refs = {} if is_vendor else po_repo.po_refs_by_rfq_ids(db, [rfq.id])
     my_submitted = (repo.get_quotation(db, rfq.id, user.vendor_id) is not None) if is_vendor else None
     inv_count = 0 if invitations is None else len(invitations)
     return {
-        "rfq": _rfq_to_dict(rfq, user, len(items), inv_count, bid_counts.get(rfq.id, 0), my_submitted),
+        "rfq": _rfq_to_dict(
+            rfq,
+            user,
+            len(items),
+            inv_count,
+            bid_counts.get(rfq.id, 0),
+            my_submitted,
+            po_refs.get(rfq.id),
+        ),
         "items": items,
         "invitations": invitations,
     }
@@ -610,6 +627,8 @@ def award_rfq(db: Session, user: User, rfq_id: UUID, quotation_id: UUID, reason:
     rfq.award_reason = clean_reason
     rfq.score_snapshot = snapshot
 
+    po = po_service.create_draft_po_for_award(db, user, rfq, chosen["quotation_id"])
+
     audit.record(
         db,
         user.id,
@@ -620,6 +639,8 @@ def award_rfq(db: Session, user: User, rfq_id: UUID, quotation_id: UUID, reason:
         {
             "status": "awarded",
             "awarded_quotation_id": str(chosen["quotation_id"]),
+            "purchase_order_id": str(po.id),
+            "purchase_order_code": po.po_code,
             "vendor_code": chosen["vendor_code"],
             "total_score": str(chosen["total_score"]),
             "is_top_score": chosen["is_top_score"],

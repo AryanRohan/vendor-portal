@@ -11,6 +11,7 @@ VendorStatus = Literal["draft", "submitted", "under_review", "approved", "reject
 DocType = Literal["tax_certificate", "business_license", "bank_letter", "insurance", "other"]
 VendorDecisionAction = Literal["start_review", "approve", "reject", "send_back", "suspend", "reinstate"]
 RFQStatus = Literal["draft", "open", "cancelled", "awarded"]
+POStatus = Literal["draft", "pending_approval", "approved", "issued", "acknowledged", "cancelled"]
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -364,6 +365,8 @@ class RFQOut(Out):
     bids_received: int | None = None
     bids_sealed: bool = True
     my_quotation_submitted: bool | None = None
+    purchase_order_id: UUID | None = None
+    purchase_order_code: str | None = None
 
 
 class RFQDetailOut(BaseModel):
@@ -467,3 +470,107 @@ class RFQComparisonOut(BaseModel):
 class RFQAwardIn(BaseModel):
     quotation_id: UUID
     reason: str | None = Field(None, max_length=500)
+
+
+class POItemOut(Out):
+    id: UUID
+    rfq_item_id: UUID | None
+    line_order: int
+    description: str
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class POVersionOut(Out):
+    id: UUID
+    version_no: int
+    delivery_days: int
+    notes: str | None
+    change_reason: str | None = None
+    total_amount: Decimal
+    created_by: UUID | None
+    acknowledged_by: UUID | None = None
+    acknowledged_at: datetime | None = None
+    created_at: datetime
+    items: list[POItemOut] = Field(default_factory=list)
+
+
+class POOut(BaseModel):
+    id: UUID
+    po_code: str
+    rfq_id: UUID
+    rfq_code: str
+    rfq_title: str
+    quotation_id: UUID
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    status: str
+    current_version_no: int
+    total_amount: Decimal
+    created_by: UUID | None
+    issued_at: datetime | None = None
+    issued_by: UUID | None = None
+    cancelled_at: datetime | None = None
+    cancel_reason: str | None = None
+    acknowledged_at: datetime | None = None
+    acknowledged_version_no: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ApprovalOut(BaseModel):
+    id: UUID
+    po_id: UUID
+    version_no: int
+    requested_by: UUID | None
+    requested_by_name: str | None = None
+    decided_by: UUID | None
+    decided_by_name: str | None = None
+    decision: str
+    note: str | None
+    threshold_amount: Decimal
+    requested_at: datetime
+    decided_at: datetime | None
+
+
+class PODecisionNoteIn(BaseModel):
+    note: str | None = Field(None, max_length=500)
+
+
+class PORejectIn(BaseModel):
+    reason: Text = Field(max_length=500)
+
+
+class POCancelIn(BaseModel):
+    reason: Text = Field(max_length=500)
+
+
+class POReviseItemIn(BaseModel):
+    rfq_item_id: UUID | None = None
+    description: Text = Field(max_length=300)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    unit: Text = Field(max_length=32)
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class POReviseIn(BaseModel):
+    delivery_days: int = Field(gt=0, le=3650)
+    notes: str | None = Field(None, max_length=2000)
+    change_reason: Text = Field(max_length=500)
+    items: list[POReviseItemIn] = Field(min_length=1)
+
+
+class PODetailOut(BaseModel):
+    po: POOut
+    versions: list[POVersionOut]
+    approvals: list[ApprovalOut] | None = None
+    requires_approval: bool | None = None
+    approval_threshold: Decimal | None = None
+
+
+class POSummaryOut(BaseModel):
+    total: int
+    by_status: dict[str, int]

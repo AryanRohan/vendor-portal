@@ -5,6 +5,7 @@ import {
   BrandMark,
   IconBank,
   IconBuilding,
+  IconClipboard,
   IconEye,
   IconEyeOff,
   IconFileText,
@@ -23,6 +24,7 @@ import {
 } from './InternalViews.jsx'
 import VendorOnboarding, { fmtTime } from './VendorOnboarding.jsx'
 import RfqsView from './RfqsView.jsx'
+import PurchaseOrdersView from './PurchaseOrdersView.jsx'
 import './style.css'
 
 function initials(name = '') {
@@ -326,6 +328,7 @@ function App() {
   const [me, setMe] = useState(undefined)
   const [page, setPage] = useState('vendors')
   const [pendingBanks, setPendingBanks] = useState(0)
+  const [selectedPoId, setSelectedPoId] = useState(null)
 
   const refreshCounts = useCallback(async (role) => {
     if (role !== 'vendor') {
@@ -400,6 +403,7 @@ function App() {
     vendors: 'Vendors',
     bank_approvals: 'Bank approvals',
     rfqs: 'RFQs',
+    purchase_orders: 'Purchase orders',
     users: 'Users',
     audit: 'Audit log',
     settings: 'Settings',
@@ -433,6 +437,14 @@ function App() {
               <span className="nav-icon"><IconFileText /></span>
               <span>RFQs</span>
             </button>
+            <button
+              type="button"
+              className={`nav-item ${page === 'purchase_orders' ? 'active' : ''}`}
+              onClick={() => { setSelectedPoId(null); setPage('purchase_orders') }}
+            >
+              <span className="nav-icon"><IconClipboard /></span>
+              <span>Purchase orders</span>
+            </button>
           </>
         ) : (
           <>
@@ -460,6 +472,14 @@ function App() {
             >
               <span className="nav-icon"><IconFileText /></span>
               <span>RFQs</span>
+            </button>
+            <button
+              type="button"
+              className={`nav-item ${page === 'purchase_orders' ? 'active' : ''}`}
+              onClick={() => { setSelectedPoId(null); setPage('purchase_orders') }}
+            >
+              <span className="nav-icon"><IconClipboard /></span>
+              <span>Purchase orders</span>
             </button>
           </>
         )}
@@ -537,7 +557,22 @@ function App() {
           {page === 'bank_approvals' && !isVendor && (
             <BankApprovalsView me={me} onSummaryChanged={() => refreshCounts(me.role)} />
           )}
-          {page === 'rfqs' && <RfqsView me={me} />}
+          {page === 'rfqs' && (
+            <RfqsView
+              me={me}
+              onOpenPo={(poId) => {
+                setSelectedPoId(poId)
+                setPage('purchase_orders')
+              }}
+            />
+          )}
+          {page === 'purchase_orders' && (
+            <PurchaseOrdersView
+              me={me}
+              initialPoId={selectedPoId}
+              onClearInitialPo={() => setSelectedPoId(null)}
+            />
+          )}
           {page === 'users' && isAdmin && <UsersView currentUserId={me.id} />}
           {page === 'audit' && isAdmin && <AuditView />}
           {page === 'settings' && isAdmin && <SettingsView />}

@@ -1011,7 +1011,7 @@ function ComparisonAwardSection({ rfq, isProc, onAwarded }) {
   )
 }
 
-function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
+function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged, onOpenPo }) {
   const [detail, setDetail] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -1116,13 +1116,29 @@ function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
             )}
 
             {rfq.status === 'awarded' && (
-              <div className="notice success">
-                <strong>Awarded</strong>
-                {!isVendor && rfq.score_snapshot?.winner
-                  ? ` to ${rfq.score_snapshot.winner.vendor_name} (score ${rfq.score_snapshot.winner.total_score})`
-                  : ''}
-                {rfq.awarded_at ? ` on ${fmtTime(rfq.awarded_at)}` : ''}
-                {!isVendor && rfq.award_reason ? ` — ${rfq.award_reason}` : ''}
+              <div className="notice success" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                <div>
+                  <strong>Awarded</strong>
+                  {!isVendor && rfq.score_snapshot?.winner
+                    ? ` to ${rfq.score_snapshot.winner.vendor_name} (score ${rfq.score_snapshot.winner.total_score})`
+                    : ''}
+                  {rfq.awarded_at ? ` on ${fmtTime(rfq.awarded_at)}` : ''}
+                  {!isVendor && rfq.award_reason ? ` — ${rfq.award_reason}` : ''}
+                  {!isVendor && rfq.purchase_order_code && (
+                    <div className="mono" style={{ fontSize: '12px', marginTop: '4px' }}>
+                      Draft order: {rfq.purchase_order_code}
+                    </div>
+                  )}
+                </div>
+                {!isVendor && rfq.purchase_order_id && onOpenPo && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onOpenPo(rfq.purchase_order_id)}
+                  >
+                    Open {rfq.purchase_order_code || 'PO'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -1241,7 +1257,7 @@ function RfqDetailPanel({ rfqId, me, onBack, onEdit, onChanged }) {
   )
 }
 
-export default function RfqsView({ me }) {
+export default function RfqsView({ me, onOpenPo }) {
   const isProc = me.role === 'procurement'
   const isVendor = me.role === 'vendor'
   const [rows, setRows] = useState([])
@@ -1312,6 +1328,7 @@ export default function RfqsView({ me }) {
         onBack={() => { setSelectedId(null); setMode('list'); load() }}
         onEdit={(detail) => { setEditingDetail(detail); setMode('edit') }}
         onChanged={load}
+        onOpenPo={onOpenPo}
       />
     )
   }

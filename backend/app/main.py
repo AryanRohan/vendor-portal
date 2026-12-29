@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.errors import AppError
-from app.routes import audit, auth, rfqs, settings, users, vendors
+from app.routes import audit, auth, purchase_orders, rfqs, settings, users, vendors
 
 app = FastAPI(title="Vendor portal", version="0.8.0")
 
@@ -28,5 +28,5 @@ def health():
     return {"status": "ok"}
 
 
-for router in (auth.router, users.router, vendors.router, rfqs.router, settings.router, audit.router):
+for router in (auth.router, users.router, vendors.router, rfqs.router, purchase_orders.router, settings.router, audit.router):
     app.include_router(router, prefix="/api/v1")
