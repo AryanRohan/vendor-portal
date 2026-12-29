@@ -5,6 +5,7 @@ Week 1 foundation completed (**`R1–R6` + `R21` audit log**). Ready for Demo 1.
 ## Documentation & CI
 - **R1–R6 guide (implementation + user walkthrough):** [docs/R1-R6-DOCUMENTATION.md](docs/R1-R6-DOCUMENTATION.md)
 - **R8–R11 guide (implementation + user walkthrough):** [docs/R8-R11-DOCUMENTATION.md](docs/R8-R11-DOCUMENTATION.md)
+- **R12–R14 guide (implementation + user walkthrough):** [docs/R12-R14-DOCUMENTATION.md](docs/R12-R14-DOCUMENTATION.md)
 - **Database diagram & constraints:** [docs/database-diagram.md](docs/database-diagram.md)
 - **API outline (OpenAPI / Swagger):** http://localhost:8000/docs
 - **CI workflow:** [.github/workflows/ci.yml](.github/workflows/ci.yml) (runs `pytest --cov=app --cov-fail-under=80` on PostgreSQL 16 + `vite build`)
@@ -40,3 +41,6 @@ docker compose exec -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:54
 - [x] **R9** sealed bids (`PUT /rfqs/{id}/quotation`, server-side `Decimal` totals, count-only before deadline, zero price leak in API & audit log)
 - [x] **R10** quotation revision history (`quotation_revisions`, immutable history endpoints, server-clock deadline enforcement)
 - [x] **R11** side-by-side comparison, weighted scoring & award (`60/25/15` configurable weights, vendor ratings, mandatory override reason, `score_snapshot`)
+- [x] **R12** draft purchase order on award (`PO-xxxx`, `FOR UPDATE` + `UNIQUE(rfq_id)` & `UNIQUE(quotation_id)` concurrency safety, latest-revision snapshot)
+- [x] **R13** finance approval threshold & no self-approval (`approvals`, configurable `po_approval_threshold`, blocked creator/requester self-approval)
+- [x] **R14** PO revisions & vendor re-acknowledgement (`po_versions`, immutable history, resets ack on change, re-approval guard above threshold)
