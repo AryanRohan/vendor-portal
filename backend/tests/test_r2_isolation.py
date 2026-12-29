@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app import security
 from app.db import engine
 from app.models import User
+from app.storage import storage
 
 API = "/api/v1"
 PDF_BYTES = b"%PDF-1.4\n%%EOF"
@@ -23,7 +24,10 @@ def test_r2_vendor_list_returns_only_own_vendor(client, make_user, auth_headers)
     assert client.get(f"{API}/vendors?q=Beta", headers=h1).json() == []
 
 
-def test_r2_vendor_gets_404_on_every_other_vendor_resource(client, make_user, auth_headers):
+def test_r2_vendor_gets_404_on_every_other_vendor_resource(
+    client, tmp_path, monkeypatch, make_user, auth_headers
+):
+    monkeypatch.setattr(storage, "root", tmp_path.resolve())
     v1 = make_user("alpha@supplier.com", "vendor", company="Alpha Trading", tax_id="ALPHA-1")
     v2 = make_user("beta@supplier.com", "vendor", company="Beta Logistics", tax_id="BETA-1")
     h1 = auth_headers("alpha@supplier.com")

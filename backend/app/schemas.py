@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -9,6 +10,7 @@ OnboardingStep = Literal["company", "contacts", "tax", "bank", "documents"]
 VendorStatus = Literal["draft", "submitted", "under_review", "approved", "rejected", "suspended"]
 DocType = Literal["tax_certificate", "business_license", "bank_letter", "insurance", "other"]
 VendorDecisionAction = Literal["start_review", "approve", "reject", "send_back", "suspend", "reinstate"]
+RFQStatus = Literal["draft", "open", "cancelled", "awarded"]
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -145,6 +147,7 @@ class VendorOut(Out):
     tax_registered_name: str | None
     status: str
     onboarding_step: str
+    rating: Decimal
     rejection_reason: str | None
     submitted_at: datetime | None
     reviewed_at: datetime | None
@@ -275,6 +278,10 @@ class VendorDecisionIn(BaseModel):
     reason: str | None = Field(None, max_length=500)
 
 
+class VendorRatingIn(BaseModel):
+    rating: Decimal = Field(ge=1, le=5, max_digits=3, decimal_places=2)
+
+
 class VendorSummaryOut(BaseModel):
     total: int
     by_status: dict[str, int]
@@ -290,3 +297,173 @@ class AuditOut(Out):
     entity_id: UUID
     old_value: dict | None
     new_value: dict | None
+
+
+class RFQItemIn(BaseModel):
+    description: Text = Field(max_length=300)
+    quantity: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    unit: Text = Field(max_length=32)
+
+
+class RFQItemOut(Out):
+    id: UUID
+    line_order: int
+    description: str
+    quantity: Decimal
+    unit: str
+
+
+class RFQInvitationOut(BaseModel):
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    vendor_status: str
+    invited_at: datetime
+
+
+class RFQCreateIn(BaseModel):
+    title: Text = Field(max_length=200)
+    description: str | None = Field(None, max_length=2000)
+    deadline: datetime
+    items: list[RFQItemIn] = Field(default_factory=list)
+    vendor_ids: list[UUID] = Field(default_factory=list)
+
+
+class RFQPatchIn(BaseModel):
+    title: Text | None = Field(None, max_length=200)
+    description: str | None = Field(None, max_length=2000)
+    deadline: datetime | None = None
+    items: list[RFQItemIn] | None = None
+    vendor_ids: list[UUID] | None = None
+
+
+class RFQCancelIn(BaseModel):
+    reason: Text = Field(max_length=500)
+
+
+class RFQOut(Out):
+    id: UUID
+    rfq_code: str
+    title: str
+    description: str | None
+    deadline: datetime
+    status: str
+    cancel_reason: str | None
+    created_by: UUID | None
+    published_at: datetime | None
+    cancelled_at: datetime | None
+    awarded_quotation_id: UUID | None = None
+    awarded_by: UUID | None = None
+    awarded_at: datetime | None = None
+    award_reason: str | None = None
+    score_snapshot: dict | None = None
+    created_at: datetime
+    updated_at: datetime
+    item_count: int = 0
+    invited_count: int | None = None
+    bids_received: int | None = None
+    bids_sealed: bool = True
+    my_quotation_submitted: bool | None = None
+
+
+class RFQDetailOut(BaseModel):
+    rfq: RFQOut
+    items: list[RFQItemOut]
+    invitations: list[RFQInvitationOut] | None = None
+
+
+class RFQSummaryOut(BaseModel):
+    total: int
+    by_status: dict[str, int]
+
+
+class QuotationItemIn(BaseModel):
+    rfq_item_id: UUID
+    unit_price: Decimal = Field(ge=0, max_digits=14, decimal_places=2)
+
+
+class QuotationSubmitIn(BaseModel):
+    delivery_days: int = Field(gt=0, le=3650)
+    notes: str | None = Field(None, max_length=2000)
+    items: list[QuotationItemIn] = Field(min_length=1)
+
+
+class QuotationItemOut(BaseModel):
+    rfq_item_id: UUID
+    description: str
+    quantity: Decimal
+    unit: str
+    unit_price: Decimal
+    line_total: Decimal
+
+
+class QuotationOut(BaseModel):
+    id: UUID
+    rfq_id: UUID
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    revision_no: int
+    delivery_days: int
+    notes: str | None
+    total_amount: Decimal
+    submitted_at: datetime
+    items: list[QuotationItemOut]
+
+
+class ComparisonWeightsOut(BaseModel):
+    price: int
+    delivery: int
+    rating: int
+
+
+class ComparisonEntryOut(BaseModel):
+    quotation_id: UUID
+    vendor_id: UUID
+    vendor_code: str
+    vendor_name: str
+    revision_no: int
+    total_amount: Decimal
+    delivery_days: int
+    vendor_rating: Decimal
+    submitted_at: datetime
+    price_score: Decimal
+    delivery_score: Decimal
+    rating_score: Decimal
+    total_score: Decimal
+    rank: int
+    is_top_score: bool
+    is_awarded: bool
+
+
+class ComparisonItemBidOut(BaseModel):
+    quotation_id: UUID
+    vendor_id: UUID
+    unit_price: Decimal
+    line_total: Decimal
+    is_lowest: bool
+
+
+class ComparisonItemRowOut(BaseModel):
+    rfq_item_id: UUID
+    line_order: int
+    description: str
+    quantity: Decimal
+    unit: str
+    bids: list[ComparisonItemBidOut]
+
+
+class RFQComparisonOut(BaseModel):
+    rfq_id: UUID
+    rfq_status: str
+    weights: ComparisonWeightsOut
+    quotations: list[ComparisonEntryOut]
+    items: list[ComparisonItemRowOut]
+    awarded_quotation_id: UUID | None
+    award_reason: str | None
+    awarded_at: datetime | None
+
+
+class RFQAwardIn(BaseModel):
+    quotation_id: UUID
+    reason: str | None = Field(None, max_length=500)

@@ -542,3 +542,20 @@ def cancel_bank_change(db: Session, user: User, vendor_id: UUID, change_id: UUID
     )
     db.delete(change)
     db.commit()
+
+
+def update_rating(db: Session, user: User, vendor_id: UUID, rating) -> Vendor:
+    vendor = repo.get_vendor(db, user, vendor_id, lock=True)
+    old_rating = str(vendor.rating)
+    vendor.rating = rating
+    audit.record(
+        db,
+        user.id,
+        "vendor.rating_updated",
+        "vendor",
+        vendor.id,
+        {"rating": old_rating},
+        {"rating": str(vendor.rating)},
+    )
+    db.commit()
+    return vendor

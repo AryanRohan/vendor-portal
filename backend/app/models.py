@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -9,7 +10,10 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
+    Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -20,6 +24,7 @@ VENDOR_STATUSES = ("draft", "submitted", "under_review", "approved", "rejected",
 ONBOARDING_STEPS = ("company", "contacts", "tax", "bank", "documents")
 BANK_STATUSES = ("pending", "active", "superseded", "rejected")
 DOC_TYPES = ("tax_certificate", "business_license", "bank_letter", "insurance", "other")
+RFQ_STATUSES = ("draft", "open", "cancelled", "awarded")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -53,6 +58,7 @@ class Vendor(Base):
     __table_args__ = (
         CheckConstraint(_in("status", VENDOR_STATUSES), name="vendor_status"),
         CheckConstraint(_in("onboarding_step", ONBOARDING_STEPS), name="vendor_onboarding_step"),
+        CheckConstraint("rating >= 1.00 AND rating <= 5.00", name="vendor_rating_range"),
         Index("ix_vendors_tax_id_upper", text("upper(tax_id)"), unique=True),
     )
 
@@ -73,6 +79,7 @@ class Vendor(Base):
     tax_registered_name: Mapped[str | None] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(32), default="draft", server_default="draft", index=True)
     onboarding_step: Mapped[str] = mapped_column(String(32), default="company", server_default="company")
+    rating: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("3.00"), server_default="3.00")
     rejection_reason: Mapped[str | None] = mapped_column(String(500))
     submitted_at: Mapped[datetime | None]
     reviewed_at: Mapped[datetime | None]
@@ -230,3 +237,93 @@ class AuditLog(Base):
     entity_id: Mapped[UUID] = mapped_column(index=True)
     old_value: Mapped[dict | None] = mapped_column(JSONB)
     new_value: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class RFQ(Base):
+    __tablename__ = "rfqs"
+    __table_args__ = (CheckConstraint(_in("status", RFQ_STATUSES), name="rfq_status"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_code: Mapped[str] = mapped_column(String(24), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    deadline: Mapped[datetime] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft", index=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    published_at: Mapped[datetime | None]
+    cancelled_at: Mapped[datetime | None]
+    awarded_quotation_id: Mapped[UUID | None] = mapped_column(ForeignKey("quotations.id"), unique=True)
+    awarded_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    awarded_at: Mapped[datetime | None]
+    award_reason: Mapped[str | None] = mapped_column(String(500))
+    score_snapshot: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class RFQItem(Base):
+    __tablename__ = "rfq_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="rfq_item_quantity_positive"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_id: Mapped[UUID] = mapped_column(ForeignKey("rfqs.id", ondelete="CASCADE"), index=True)
+    line_order: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(String(300))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    unit: Mapped[str] = mapped_column(String(32))
+
+
+class RFQInvitation(Base):
+    __tablename__ = "rfq_invitations"
+    __table_args__ = (UniqueConstraint("rfq_id", "vendor_id", name="uq_rfq_invitation_vendor"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_id: Mapped[UUID] = mapped_column(ForeignKey("rfqs.id", ondelete="CASCADE"), index=True)
+    vendor_id: Mapped[UUID] = mapped_column(ForeignKey("vendors.id"), index=True)
+    invited_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"), index=True)
+    invited_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Quotation(Base):
+    __tablename__ = "quotations"
+    __table_args__ = (UniqueConstraint("rfq_id", "vendor_id", name="uq_quotation_rfq_vendor"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    rfq_id: Mapped[UUID] = mapped_column(ForeignKey("rfqs.id", ondelete="CASCADE"), index=True)
+    vendor_id: Mapped[UUID] = mapped_column(ForeignKey("vendors.id"), index=True)
+    current_revision_no: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class QuotationRevision(Base):
+    __tablename__ = "quotation_revisions"
+    __table_args__ = (
+        UniqueConstraint("quotation_id", "revision_no", name="uq_quotation_revision_no"),
+        CheckConstraint("delivery_days > 0", name="quotation_delivery_days_positive"),
+        CheckConstraint("total_amount >= 0", name="quotation_total_non_negative"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    quotation_id: Mapped[UUID] = mapped_column(ForeignKey("quotations.id", ondelete="CASCADE"), index=True)
+    revision_no: Mapped[int] = mapped_column(Integer)
+    delivery_days: Mapped[int] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    submitted_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class QuotationItem(Base):
+    __tablename__ = "quotation_items"
+    __table_args__ = (
+        UniqueConstraint("revision_id", "rfq_item_id", name="uq_quotation_item_line"),
+        CheckConstraint("unit_price >= 0", name="quotation_unit_price_non_negative"),
+        CheckConstraint("line_total >= 0", name="quotation_line_total_non_negative"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    revision_id: Mapped[UUID] = mapped_column(ForeignKey("quotation_revisions.id", ondelete="CASCADE"), index=True)
+    rfq_item_id: Mapped[UUID] = mapped_column(ForeignKey("rfq_items.id", ondelete="CASCADE"), index=True)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(14, 2))
+    line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2))
